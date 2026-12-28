@@ -1,0 +1,11 @@
+# 显示文本  权重  可选读法（空格用下划线代替）
+# 复制为 hotwords.txt 后再修改。英文读法自动转换为大写。
+听写 1.5
+语音识别 1.5
+GitHub 2.0 GIT_HUB
+Python 1.5
+Windows 1.5
+OpenAI 1.6 OPEN_AI
+Codex 1.5
+VS_Code 1.5 V_S_CODE
+XQC_ANYTHING 2.0 X_Q_C_ANYTHING
