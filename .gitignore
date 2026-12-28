@@ -21,6 +21,7 @@
 /hotwords.txt
 /names.json
 /microphone.txt
+/shortcuts.ini
 /cpu-only.flag
 /last-state.txt
 .env

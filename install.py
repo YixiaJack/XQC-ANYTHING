@@ -55,6 +55,8 @@ def build():
         "/r:System.Drawing.dll",
         "/r:Microsoft.CSharp.dll",
         "XqcAnything.cs",
+        "Shortcuts.cs",
+        "ShortcutDialog.cs",
     )
 
 
@@ -98,6 +100,11 @@ def check(gpu, samples):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--prepare",
+        action="store_true",
+        help="Install components for a running Windows executable without rebuilding it",
+    )
+    parser.add_argument(
         "--check",
         action="store_true",
         help="Only run local checks, without downloading or building",
@@ -121,7 +128,8 @@ def main():
         raise RuntimeError("Use 64-bit Python 3.11 on Windows.")
     if not args.check:
         prepare_python(PYTHON, "requirements.txt")
-        build()
+        if not args.prepare or not EXE.is_file():
+            build()
         models.fetch(ROOT / "model", models.ZIPFORMER, models.CPU_FILES)
         if args.samples:
             models.fetch(

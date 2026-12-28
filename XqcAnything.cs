@@ -9,6 +9,11 @@ using System.Threading;
 using System.Windows.Forms;
 using System;
 
+[assembly: System.Reflection.AssemblyTitle("XQC ANYTHING")]
+[assembly: System.Reflection.AssemblyProduct("XQC ANYTHING")]
+[assembly: System.Reflection.AssemblyDescription("Windows 本地中英文语音输入")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+
 // Float above the active screen without taking keyboard focus.
 internal sealed class SpeechBar : Form
 {
@@ -94,7 +99,7 @@ internal sealed class SpeechBar : Form
 
 internal sealed class XqcAnything : ApplicationContext
 {
-    const int Down = 0x020B, Up = 0x020C, WH_MOUSE_LL = 14;
+    const int Down = 0x020B, Up = 0x020C, MiddleDown = 0x0207, MiddleUp = 0x0208, WH_MOUSE_LL = 14;
     static readonly string Dir = AppDomain.CurrentDomain.BaseDirectory;
 
     static readonly string Startup =
@@ -178,7 +183,7 @@ internal sealed class XqcAnything : ApplicationContext
         return true;
     }
     // Send Return directly when idle. For dictation wait for DONE and recheck focus.
-    void FrontButton(IntPtr target)
+    void Submit(IntPtr target)
     {
         if (awaitEnter || discard || (lastPress.IsRunning && lastPress.ElapsedMilliseconds < 350))
             return;
@@ -302,7 +307,7 @@ internal sealed class XqcAnything : ApplicationContext
         catch
         {
             Shutdown();
-            Note("识别服务已断开，请重新按侧键。");
+            Note("识别服务已断开，请重新按听写键。");
         }
     }
     bool Focused()
@@ -499,7 +504,16 @@ internal sealed class XqcAnything : ApplicationContext
     readonly ContextMenuStrip menu = new ContextMenuStrip();
     readonly ToolStripMenuItem pause = new ToolStripMenuItem("暂停映射");
     readonly ToolStripMenuItem auto = new ToolStripMenuItem("登录时自动运行");
-    readonly Control dispatcher = new Control();
+    readonly HotkeyControl dispatcher = new HotkeyControl();
+    readonly System.Windows.Forms.Timer release = new System.Windows.Forms.Timer { Interval = 20 };
+    readonly Stopwatch keyDelay = new Stopwatch();
+    readonly ToolStripMenuItem listenHint = new ToolStripMenuItem { Enabled = false };
+    readonly ToolStripMenuItem enterHint = new ToolStripMenuItem { Enabled = false };
+    readonly Icon icon = ShortcutDialog.TrayIcon();
+    Shortcuts shortcuts = Shortcuts.Defaults;
+    InputAction pendingAction;
+    IntPtr keyWindow, keyField;
+    bool armed, editing;
     IntPtr hook;
     int held = 0;
     static readonly int OwnId = Process.GetCurrentProcess().Id;
@@ -557,51 +571,230 @@ internal sealed class XqcAnything : ApplicationContext
         return GetAsyncKeyState(16) < 0 || GetAsyncKeyState(17) < 0 || GetAsyncKeyState(18) < 0 ||
                GetAsyncKeyState(91) < 0 || GetAsyncKeyState(92) < 0;
     }
-    static bool Map(int button, bool paused, bool injected, bool modified, bool eligible)
+    static InputAction Map(Shortcuts settings, Keys button, bool paused, bool injected, bool modified, bool eligible)
     {
-        return (button == 1 || button == 2) && !paused && !injected && !modified && eligible;
+        if (!Shortcuts.Mouse(button) || paused || injected || modified || !eligible)
+            return InputAction.None;
+        return settings.For(button);
     }
+
+    void Trigger(InputAction action, IntPtr target)
+    {
+        if (!armed || editing || pause.Checked || Modifier() || GetForegroundWindow() != target || !Eligible(target))
+            return;
+        if (action == InputAction.Submit)
+            Submit(target);
+        else if (action == InputAction.Dictate)
+            Begin(target);
+    }
+
+    // Wait for the user's Ctrl/Alt/Shift to be released before injecting text
+    // or Return. Drop the request on focus changes or an extended hold.
+    void KeyboardPressed(InputAction action)
+    {
+        if (!armed || editing || pause.Checked || release.Enabled)
+            return;
+        IntPtr target = GetForegroundWindow();
+        if (!Eligible(target))
+            return;
+        if (!Modifier())
+        {
+            Trigger(action, target);
+            return;
+        }
+        pendingAction = action;
+        keyWindow = target;
+        keyField = Field(target);
+        keyDelay.Restart();
+        release.Start();
+    }
+
+    void CheckRelease()
+    {
+        if (!armed || editing || pause.Checked || keyDelay.ElapsedMilliseconds > 1500 ||
+            GetForegroundWindow() != keyWindow || (keyField != IntPtr.Zero && Field(keyWindow) != keyField))
+        {
+            release.Stop();
+            return;
+        }
+        if (!Modifier())
+        {
+            release.Stop();
+            Trigger(pendingAction, keyWindow);
+        }
+    }
+
+    static Keys MouseButton(int message, int data)
+    {
+        if (message == MiddleDown || message == MiddleUp)
+            return Keys.MButton;
+        if (message != Down && message != Up)
+            return Keys.None;
+        int id = (int)((uint)data >> 16);
+        return id == 1 ? Keys.XButton1 : id == 2 ? Keys.XButton2 : Keys.None;
+    }
+
     // Consume both edges of mapped clicks. Leave modified and injected input alone.
     IntPtr HandleMouse(int n, IntPtr msg, IntPtr data)
     {
         int m = (int)msg;
-        if (n >= 0 && (m == Down || m == Up))
+        if (n >= 0 && armed && !editing && (m == Down || m == Up || m == MiddleDown || m == MiddleUp))
         {
-            int b = (int)((uint)Marshal.ReadInt32(data, 8) >> 16);
+            Keys button = MouseButton(m, Marshal.ReadInt32(data, 8));
+            int bit = 1 << (int)button;
             bool injected = (Marshal.ReadInt32(data, 12) & 1) != 0;
-            if (!injected && (b == 1 || b == 2) && m == Up && (held & b) != 0)
+            if (!injected && (m == Up || m == MiddleUp) && (held & bit) != 0)
             {
-                held &= ~b;
+                held &= ~bit;
                 return new IntPtr(1);
             }
-            if (m == Down && (b == 1 || b == 2) && !injected)
+            if (!injected && (m == Down || m == MiddleDown) && shortcuts.For(button) != InputAction.None)
             {
+                if ((held & bit) != 0)
+                    return new IntPtr(1);
                 IntPtr target = GetForegroundWindow();
-                if (Map(b, pause.Checked, injected, Modifier(), Eligible(target)))
+                InputAction action = Map(shortcuts, button, pause.Checked, injected, Modifier(), Eligible(target));
+                if (action != InputAction.None)
                 {
-                    if ((held & b) != 0)
-                        return new IntPtr(1);
-                    held |= b;
-                    dispatcher.BeginInvoke((Action)delegate {
-                        if (target != GetForegroundWindow() || pause.Checked || Modifier() ||
-                            !Eligible(target))
-                            return;
-                        if (b == 2)
-                            FrontButton(target);
-                        else
-                            Begin(target);
-                    });
+                    held |= bit;
+                    dispatcher.BeginInvoke((Action)delegate { Trigger(action, target); });
                     return new IntPtr(1);
                 }
             }
         }
         return CallNextHookEx(hook, n, msg, data);
     }
+
+    void Disarm()
+    {
+        armed = false;
+        release.Stop();
+        dispatcher.ReleaseKeys();
+        if (hook != IntPtr.Zero)
+            UnhookWindowsHookEx(hook);
+        hook = IntPtr.Zero;
+        held = 0;
+    }
+
+    string Arm(Shortcuts value)
+    {
+        Disarm();
+        string error = dispatcher.Bind(value);
+        if (error != null)
+            return error;
+        if (Shortcuts.Mouse(value.Dictate) || Shortcuts.Mouse(value.Submit))
+        {
+            hook = SetWindowsHookEx(WH_MOUSE_LL, callback, GetModuleHandle(null), 0);
+            if (hook == IntPtr.Zero)
+            {
+                dispatcher.ReleaseKeys();
+                return "无法启用鼠标按键。请改用键盘快捷键，或重启程序。";
+            }
+        }
+        armed = true;
+        return null;
+    }
+
+    string Apply(Shortcuts value)
+    {
+        string error = Arm(value);
+        if (error != null)
+            return error;
+        try
+        {
+            value.Save(Shortcuts.SettingsFile);
+        }
+        catch (Exception)
+        {
+            Disarm();
+            return "无法保存按键设置，请检查本地应用数据目录的写入权限。";
+        }
+        shortcuts = value;
+        if (pause.Checked)
+            Disarm();
+        return null;
+    }
+
+    void RestoreBindings()
+    {
+        if (!pause.Checked)
+        {
+            string error = Arm(shortcuts);
+            if (error != null)
+            {
+                pause.Checked = true;
+                Note(error + " 已暂停映射。");
+            }
+        }
+        UpdateMenu();
+    }
+
+    static bool NeedsSetup()
+    {
+        if (!File.Exists(Engine))
+            return true;
+        foreach (string file in new[] { "tokens.txt", "bpe.vocab", "encoder-epoch-99-avg-1.int8.onnx",
+                                        "decoder-epoch-99-avg-1.onnx", "joiner-epoch-99-avg-1.int8.onnx" })
+            if (!File.Exists(Path.Combine(Dir, "model", file)))
+                return true;
+        return false;
+    }
+
+    bool Configure(bool first, string error)
+    {
+        if (editing)
+            return false;
+        editing = true;
+        if (listening || stopping)
+            Stop(true);
+        Disarm();
+        tray.Visible = false;
+        bool ok;
+        using (var dialog = new ShortcutDialog(shortcuts, first, NeedsSetup(), error, Apply))
+            ok = dialog.ShowDialog() == DialogResult.OK;
+        editing = false;
+        if (!first)
+        {
+            tray.Visible = true;
+            if (!ok)
+                RestoreBindings();
+            else if (!pause.Checked)
+                Boot();
+        }
+        UpdateMenu();
+        return ok;
+    }
+
+    void Start()
+    {
+        string error;
+        shortcuts = Shortcuts.Load(Shortcuts.SettingsFile, out error);
+        bool configure = shortcuts.ShowOnStart || NeedsSetup() || error != null;
+        if (!configure)
+            error = Arm(shortcuts);
+        if (configure || error != null)
+        {
+            if (!Configure(true, error))
+            {
+                ExitThread();
+                return;
+            }
+        }
+        UpdateMenu();
+        tray.Visible = true;
+        Boot();
+        Note(Shortcuts.Name(shortcuts.Dictate) + " 开始或停止听写。双击托盘图标可更改按键。");
+    }
+
     void UpdateMenu()
     {
         auto.Checked = File.Exists(Startup);
-        tray.Text = "XQC ANYTHING · " + (pause.Checked ? "已暂停" : "后键听写 · 前键回车");
+        listenHint.Text = Shortcuts.Name(shortcuts.Dictate) + "    开始或停止听写";
+        enterHint.Text = Shortcuts.Name(shortcuts.Submit) + "    回车发送";
+        enterHint.Visible = shortcuts.Submit != Keys.None;
+        tray.Text = "XQC ANYTHING · " + (pause.Checked ? "已暂停" : Shortcuts.Name(shortcuts.Dictate) + " 听写");
     }
+
     void SwitchStartup()
     {
         try
@@ -644,43 +837,48 @@ internal sealed class XqcAnything : ApplicationContext
         {
             Tick();
         };
+        callback = HandleMouse;
+        dispatcher.Pressed = KeyboardPressed;
+        release.Tick += delegate { CheckRelease(); };
         pause.CheckOnClick = true;
-        pause.CheckedChanged += delegate
-        {
-            UpdateMenu();
+        pause.Click += delegate {
+            if (pause.Checked)
+            {
+                Disarm();
+                if (listening || stopping)
+                    Stop(true);
+            }
+            RestoreBindings();
         };
-        auto.Click += delegate
-        {
-            SwitchStartup();
-        };
-        menu.Items.Add("XQC ANYTHING · 按住 Shift 可用原侧键").Enabled = false;
+        auto.Click += delegate { SwitchStartup(); };
+        menu.Items.Add("按键设置…", null, delegate { Configure(false, null); });
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("后侧键   开始或停止听写").Enabled = false;
-        menu.Items.Add("前侧键   回车（听写中先结束听写）").Enabled = false;
+        menu.Items.Add(listenHint);
+        menu.Items.Add(enterHint);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(pause);
         menu.Items.Add(auto);
         menu.Items.Add("退出", null, delegate { ExitThread(); });
         tray.ContextMenuStrip = menu;
-        tray.Icon = SystemIcons.Information;
-        UpdateMenu();
-        callback = HandleMouse;
-        hook = SetWindowsHookEx(WH_MOUSE_LL, callback, GetModuleHandle(null), 0);
-        if (hook == IntPtr.Zero)
-            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-        tray.Visible = true;
-        Boot();
+        tray.Icon = icon;
+        tray.MouseDoubleClick += delegate(object sender, MouseEventArgs e) {
+            if (e.Button == MouseButtons.Left)
+                Configure(false, null);
+        };
+        dispatcher.BeginInvoke((Action)Start);
     }
+
     protected override void ExitThreadCore()
     {
-        if (hook != IntPtr.Zero)
-            UnhookWindowsHookEx(hook);
+        Disarm();
+        release.Dispose();
         Shutdown();
         poll.Dispose();
         bar.Dispose();
         dispatcher.Enabled = false;
         tray.Visible = false;
         tray.Dispose();
+        icon.Dispose();
         menu.Dispose();
         dispatcher.Dispose();
         base.ExitThreadCore();
@@ -709,11 +907,26 @@ internal sealed class XqcAnything : ApplicationContext
                 test.DrawToBitmap(bmp, test.ClientRectangle);
             }
         }
-        for (int b = 0; b <= 3; b++)
+        foreach (Keys button in new[] { Keys.None, Keys.XButton1, Keys.XButton2, Keys.MButton, Keys.LButton })
             for (int mask = 0; mask < 16; mask++)
-                if (Map(b, (mask & 1) != 0, (mask & 2) != 0, (mask & 4) != 0, (mask & 8) != 0) !=
-                    ((b == 1 || b == 2) && mask == 8))
+            {
+                InputAction expected = mask == 8 ? Shortcuts.Defaults.For(button) : InputAction.None;
+                if (Map(Shortcuts.Defaults, button, (mask & 1) != 0, (mask & 2) != 0,
+                        (mask & 4) != 0, (mask & 8) != 0) != expected)
                     return 5;
+            }
+        var alternate = new Shortcuts(Keys.MButton, Keys.XButton1, false);
+        if (Map(alternate, MouseButton(MiddleDown, 0), false, false, false, true) != InputAction.Dictate ||
+            Map(alternate, MouseButton(Down, 1 << 16), false, false, false, true) != InputAction.Submit ||
+            Map(alternate, MouseButton(Down, 2 << 16), false, false, false, true) != InputAction.None ||
+            MouseButton(0x0201, 0) != Keys.None ||
+            new Shortcuts(Keys.F8, Keys.F8, false).Error == null ||
+            new Shortcuts(Keys.Control | Keys.Shift | Keys.D, Keys.None, true).Error != null ||
+            new Shortcuts(Keys.A, Keys.F9, false).Error == null)
+            return 9;
+        using (var dialog = new ShortcutDialog(alternate, true, false, null, delegate { return null; }))
+        using (var image = new Bitmap(dialog.Width, dialog.Height))
+            dialog.DrawToBitmap(image, new Rectangle(0, 0, image.Width, image.Height));
         if (Eligible(IntPtr.Zero))
             return 6;
         return 0;
@@ -721,6 +934,8 @@ internal sealed class XqcAnything : ApplicationContext
     [STAThread]
     static int Main(string[] args)
     {
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
         if (args.Length == 1 && args[0] == "--test")
             return SelfTest();
         bool owner;
@@ -732,8 +947,6 @@ internal sealed class XqcAnything : ApplicationContext
                 MessageBox.Show("已有语音侧键程序正在运行。请先从托盘退出原程序。", "XQC ANYTHING");
                 return 0;
             }
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
             using (var context = new XqcAnything()) Application.Run(context);
         }
         return 0;

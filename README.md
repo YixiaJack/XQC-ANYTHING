@@ -1,35 +1,46 @@
 # XQC ANYTHING
 
-用鼠标侧键在 Windows 上听写中英文。把光标放进输入框，按一下后侧键，看到红点后开始说话。文字会随你说话陆续出现。再按一下后侧键，就能停下来检查和修改。
+在 Windows 上用鼠标或键盘听写中英文。把光标放到输入框，按一下听写键，看到红点后开始说话。文字会陆续出现，再按一次就可以停下来检查。
 
-**[下载 Windows 源码包](https://github.com/YixiaJack/XQC-ANYTHING/archive/refs/heads/main.zip)**　·　[安装](#安装)　·　[自定义词表](#自定义词表)　·　[故障排查](#故障排查)
+**[下载 Windows x64 版](https://github.com/YixiaJack/XQC-ANYTHING/releases/latest/download/XQC-ANYTHING-Windows-x64.zip)**　·　[安装](#安装)　·　[按键设置](#按键设置)　·　[自定义词表](#自定义词表)　·　[故障排查](#故障排查)
 
-## 操作
-
-| 操作 | 效果 |
-| --- | --- |
-| 后侧键 · XButton1 | 开始或结束听写，保留文字 |
-| 前侧键 · XButton2 | 听写中先结束、等文字写完再按回车。空闲时直接回车 |
-| 按住 Shift 再按侧键 | 临时使用鼠标原有的后退或前进功能 |
-| 左击屏幕底部的计时条 | 结束听写，保留文字 |
-| 右击计时条 | 取消剩余识别和回车，已输入的文字会保留 |
-| 右击托盘图标 | 暂停映射、切换登录自启或退出 |
-
-> [!IMPORTANT]
-> 前侧键是全局回车。在聊天窗口可能发送消息，在终端可能执行命令。首次使用请先打开空白记事本，试试后侧键开始和停止。
-
-单次听写最长 5 分钟。程序会检查前台窗口和可识别的输入控件。切走窗口会取消后续输入，已经写入的内容不会撤回。网页和自绘控件可能共用同一个窗口句柄，听写中请保持光标位置，输入敏感信息前请先暂停映射。
+![首次启动时的按键设置窗口](docs/shortcuts.png)
 
 ## 安装
 
-准备一台 Windows 10 或 11 x64 电脑、带两个侧键的鼠标、麦克风，以及 [Python 3.11 x64](https://www.python.org/downloads/release/python-3119/)。安装 Python 时保留 Python Launcher。默认使用 CPU，无需显卡或 API 密钥。
+1. 将 [Windows 版 ZIP](https://github.com/YixiaJack/XQC-ANYTHING/releases/latest/download/XQC-ANYTHING-Windows-x64.zip) 完整解压到可写的固定目录，双击 **`XqcAnything.exe`**。第一次打开就能选择听写键和回车键。
+2. 启用语音识别需要 [Python 3.11 x64](https://www.python.org/downloads/release/python-3119/)。如果还没安装，请先安装并保留 Python Launcher。
+3. 点击 **安装并启用**。程序会在解压目录创建独立环境，从 PyPI 安装依赖，并从 Hugging Face 下载约 199 MB 的中英文模型。模型通过 SHA-256 校验后，程序会运行自检并进入系统托盘。
+4. 打开空白记事本，按听写键试用。以后直接启动 `XqcAnything.exe` 即可。默认使用 CPU，安装完成后可离线听写，无需 API 密钥。
 
-1. 将 ZIP 完整解压到一个可写的固定目录。
-2. 双击 `install.cmd`。脚本会在项目目录下创建独立的 Python 环境，调用 .NET Framework 4.x 自带的 C# 编译器，并从 Hugging Face 下载约 199 MB 的识别模型。下载后会核对 SHA-256。
-3. 看到 `Checks passed` 后双击 **`XqcAnything.exe`**。程序常驻系统托盘，默认不开机自启。第一次按侧键若提示正在加载，请稍等片刻再按。
-4. 以后直接打开 `XqcAnything.exe` 即可。保留整个目录，程序需要同目录下的脚本、运行环境和模型。
+请保留整个解压目录。Windows 发行包中的程序未签名。若想[下载源码](https://github.com/YixiaJack/XQC-ANYTHING/archive/refs/heads/main.zip)自行编译，可在 Windows 10 或 11 x64 上双击 `install.cmd`。脚本调用 .NET Framework 4.x 自带的 C# 编译器，看到 `Checks passed` 后再运行 `XqcAnything.exe`。
 
-安装时需要访问 PyPI 和 Hugging Face。下载中断可重跑安装脚本，服务器支持断点续传时会从已下载的位置继续。更新前先从托盘退出。卸载时先关闭登录自启并退出，再删除解压目录。
+## 按键设置
+
+点击任一按键右侧的下拉箭头，可以选鼠标后侧键、前侧键或中键。没有侧键的鼠标也可以用。
+
+- **键盘快捷键**　选“录入键盘快捷键”，然后按下想用的组合，例如 `Ctrl + Shift + D`。也可单独按 `F1` 至 `F11` 或 `F13` 至 `F24`。字母和数字需搭配 Ctrl 或 Alt。按 Esc 取消录入。
+- **只听写**　把“回车发送”设为“不绑定”，输入完成后自己确认发送。
+- **以后改键**　双击系统托盘里的绿色声波图标，或右击选择“按键设置”。取消勾选“每次启动时显示此窗口”后，下次启动会直接使用上次保存的按键。
+- **按键冲突**　两个动作不能用同一个键。若其他程序已占用所选的键盘快捷键，保存时会提示重新选择。点击“恢复默认”可恢复两项鼠标映射。
+
+> [!IMPORTANT]
+> 绑定的回车键在空闲时也会直接回车，在聊天窗口可能发送消息，在终端可能执行命令。只想输入文字时，请将“回车发送”设为“不绑定”。
+
+## 默认操作
+
+| 操作 | 效果 |
+| --- | --- |
+| 鼠标后侧键 · XButton1 | 开始或结束听写，保留文字 |
+| 鼠标前侧键 · XButton2 | 听写中先结束、等文字写完再按回车。空闲时直接回车 |
+| 按住 Shift 再按已绑定的鼠标键 | 临时使用该鼠标键的原有功能 |
+| 左击屏幕底部的计时条 | 结束听写，保留文字 |
+| 右击计时条 | 取消剩余识别和回车，已输入的文字会保留 |
+| 右击托盘图标 | 更改按键、暂停映射、切换登录自启或退出 |
+
+单次听写最长 5 分钟。切走窗口或打开按键设置会取消后续输入，已经写入的内容不会撤回。网页和自绘控件可能共用同一个窗口句柄，听写中请保持光标位置，输入敏感信息前请先暂停映射。
+
+下载中断可重新安装，服务器支持断点续传时会从已下载的位置继续。更新前请先从托盘退出。按键偏好保存在 `%LOCALAPPDATA%\XQC-ANYTHING\shortcuts.ini`，更换版本后仍会保留。卸载时先关闭登录自启并退出，再删除解压目录。如需清除按键偏好，可一并删除该设置文件。
 
 ## 自定义词表
 
@@ -51,7 +62,7 @@ VS_Code 1.5 V_S_CODE
 
 ## 数据与隐私
 
-安装完成后，语音识别在本机运行。按下后侧键开始听写时才打开麦克风。程序不保存录音和听写历史，使用 Windows `SendInput` 输入文字，不经过剪贴板。文字进入目标应用后由该应用处理。
+安装完成后，语音识别在本机运行。按下听写键开始听写时才打开麦克风。键盘快捷键使用 Windows 的全局热键注册功能，只接收选定快捷键的通知。程序不保存录音和听写历史，使用 Windows `SendInput` 输入文字，不经过剪贴板。文字进入目标应用后由该应用处理。
 
 `last-state.txt` 只覆盖记录最近一次运行状态、时间、音量和计数等诊断信息。个人词表、设备偏好、诊断文件、模型、运行环境和音频均由 [`.gitignore`](.gitignore) 排除。
 
@@ -80,10 +91,10 @@ VS_Code 1.5 V_S_CODE
 # 使用已经下载的样音再次离线检查
 .\install.cmd --check --samples
 
-# 只需 Python 标准库的单元测试
+# 运行单元测试。Windows 上也会编译并检查按键保存、冲突检测和释放
 py -3.11 -m unittest discover -s tests -v
 ```
 
-[`XqcAnything.cs`](XqcAnything.cs) 处理鼠标映射、托盘、浮窗和文字输入。[`stream.py`](stream.py) 负责音频采集和流式识别。[`vocabulary.py`](vocabulary.py) 合并英文片段，只提交稳定的文字。[`turbo.py`](turbo.py) 是可选的 GPU 辅助进程。
+[`XqcAnything.cs`](XqcAnything.cs) 处理鼠标映射、托盘、浮窗和文字输入。[`ShortcutDialog.cs`](ShortcutDialog.cs) 提供按键设置和首次安装界面。[`Shortcuts.cs`](Shortcuts.cs) 保存按键配置并向 Windows 注册快捷键。[`stream.py`](stream.py) 负责音频采集和流式识别。[`vocabulary.py`](vocabulary.py) 合并英文片段，只提交稳定的文字。[`turbo.py`](turbo.py) 是可选的 GPU 辅助进程。
 
 主识别使用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 和 [中英双语 Zipformer](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/tree/98590b7ed6443e77b714204da2757d75e1a642f4)。可选模块使用 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 和 [Whisper large-v3-turbo](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo/tree/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf)。模型和样音由 [`models.py`](models.py) 从固定版本下载，具体使用条款见各上游项目。
