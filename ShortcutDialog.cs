@@ -19,13 +19,14 @@ internal sealed class ShortcutDialog : Form
     readonly Font title = new Font("Microsoft YaHei UI", 25, FontStyle.Bold, GraphicsUnit.Pixel);
     readonly Font brand = new Font("Segoe UI", 16, FontStyle.Bold, GraphicsUnit.Pixel);
     readonly CheckBox show = new CheckBox();
-    readonly Label hint, setupHint, enterHelp;
-    readonly ChoiceButton listen, submit, reset, save, cancel;
+    readonly Label hint, setupHint, enterHelp, languageHelp;
+    readonly ChoiceButton listen, submit, language, reset, save, cancel;
     readonly bool first;
     readonly Func<Shortcuts, string> apply;
     readonly ProgressBar progress = new ProgressBar();
     readonly int footer;
     Keys dictation, enter;
+    string mode;
     ChoiceButton capture;
     ContextMenuStrip choices;
     bool needsSetup, busy;
@@ -35,7 +36,7 @@ internal sealed class ShortcutDialog : Form
         first = startup;
         apply = onApply;
         needsSetup = install;
-        footer = install ? 442 : 386;
+        footer = install ? 523 : 467;
         AutoScaleMode = AutoScaleMode.None;
         ClientSize = new Size(560, footer + 78);
         Text = "XQC ANYTHING";
@@ -50,8 +51,8 @@ internal sealed class ShortcutDialog : Form
         ShowIcon = false;
 
         AddLabel("XQC ANYTHING", 76, 22, 240, 36, brand, Ink);
-        AddLabel("按键设置", 30, 72, 400, 39, title, Ink);
-        AddLabel("选择鼠标按键或键盘快捷键，保存后在各个应用中生效。", 32, 112, 504, 26, ui, Muted);
+        AddLabel("听写设置", 30, 72, 400, 39, title, Ink);
+        AddLabel("选择常用的鼠标按键、键盘快捷键和听写语言。", 32, 112, 504, 26, ui, Muted);
 
         AddLabel("开始 / 停止听写", 72, 160, 226, 25, bold, Ink);
         AddLabel("再按一次停止，保留已输入的文字。", 72, 186, 238, 22, small, Muted);
@@ -64,32 +65,39 @@ internal sealed class ShortcutDialog : Form
         listen.Click += delegate { OpenChoices(listen); };
         submit.Click += delegate { OpenChoices(submit); };
 
+        AddLabel("听写语言", 72, 322, 226, 25, bold, Ink);
+        languageHelp = AddLabel("", 72, 348, 245, 22, small, Muted);
+        mode = current.Mode;
+        language = AddButton("", 320, 324, 208, 44, false, true, 2);
+        language.AccessibleDescription = "听写语言";
+        language.Click += delegate { OpenChoices(language); };
         show.Text = "每次启动时显示此窗口";
-        show.SetBounds(33, 313, 350, 27);
+        show.SetBounds(33, 394, 350, 27);
         show.Checked = current.ShowOnStart;
         show.ForeColor = Ink;
-        show.TabIndex = 2;
+        show.TabIndex = 3;
         show.Cursor = Cursors.Hand;
         Controls.Add(show);
-        hint = AddLabel("", 32, 343, 500, 29, small, Muted);
+        hint = AddLabel("", 32, 424, 500, 29, small, Muted);
 
         if (install)
         {
-            setupHint = AddLabel("首次启用需 Python 3.11 x64，将联网安装依赖和约 199 MB 的识别模型。",
-                                 32, 382, 506, 32, small, Teal);
+            setupHint = AddLabel("首次启用需 Python 3.11 x64，将联网安装依赖和约 273 MB 的识别模型。",
+                                 32, 463, 506, 32, small, Teal);
             progress.Style = ProgressBarStyle.Marquee;
-            progress.SetBounds(32, 418, 496, 5);
+            progress.SetBounds(32, 499, 496, 5);
             progress.Visible = false;
             Controls.Add(progress);
         }
-        reset = AddButton("恢复默认", 425, 22, 103, 34, false, false, 5);
-        cancel = AddButton(first ? "退出" : "取消", 279, footer + 18, 99, 42, false, false, 4);
+        reset = AddButton("恢复默认", 425, 22, 103, 34, false, false, 6);
+        cancel = AddButton(first ? "退出" : "取消", 279, footer + 18, 99, 42, false, false, 5);
         save = AddButton(install ? "安装并启用" : first ? "保存并启用" : "保存修改",
-                         390, footer + 18, 138, 42, true, false, 3);
+                         390, footer + 18, 138, 42, true, false, 4);
         cancel.BackColor = save.BackColor = Color.FromArgb(247, 250, 250);
         reset.Click += delegate {
             dictation = Shortcuts.Defaults.Dictate;
             enter = Shortcuts.Defaults.Submit;
+            mode = Shortcuts.Defaults.Mode;
             EndCapture();
         };
         cancel.Click += delegate { DialogResult = DialogResult.Cancel; };
@@ -121,17 +129,20 @@ internal sealed class ShortcutDialog : Form
         return button;
     }
 
-    Shortcuts Selection { get { return new Shortcuts(dictation, enter, show.Checked); } }
+    Shortcuts Selection { get { return new Shortcuts(dictation, enter, show.Checked, mode); } }
 
     void RefreshChoices(string error)
     {
         listen.Text = capture == listen ? "请按下快捷键…" : Shortcuts.Name(dictation);
         submit.Text = capture == submit ? "请按下快捷键…" : Shortcuts.Name(enter);
         enterHelp.Text = enter == Keys.None ? "听写结束后，手动发送文字。" : "听写中会先停止，空闲时直接回车。";
+        language.Text = Shortcuts.ModeName(mode);
+        languageHelp.Text = mode == "en" ? "适合连续说英语，使用英文模型。" :
+            mode == "fast" ? "使用原双语模型，优先快速出字。" : "适合中文夹英文和整句英文。";
         listen.Recording = capture == listen;
         submit.Recording = capture == submit;
         reset.Enabled = !busy;
-        listen.Enabled = submit.Enabled = show.Enabled = !busy;
+        listen.Enabled = submit.Enabled = language.Enabled = show.Enabled = !busy;
         save.Enabled = !busy && capture == null && Selection.Error == null;
         cancel.Enabled = !busy;
         if (capture == null && error == null)
@@ -167,6 +178,19 @@ internal sealed class ShortcutDialog : Form
     {
         var menu = new ContextMenuStrip { Font = ui, ShowImageMargin = false, ShowCheckMargin = true,
             AutoSize = false, BackColor = Color.White, ForeColor = Ink };
+        if (which == language)
+        {
+            foreach (string option in new[] { "auto", "en", "fast" })
+            {
+                string value = option;
+                var item = new ToolStripMenuItem(Shortcuts.ModeName(value)) {
+                    Checked = value == mode, AutoSize = false, Size = new Size(which.Width-2, 34) };
+                item.Click += delegate { mode = value; RefreshChoices(null); language.Focus(); };
+                menu.Items.Add(item);
+            }
+            menu.Size = new Size(which.Width, 114);
+            return menu;
+        }
         Keys current = which == listen ? dictation : enter;
         foreach (Keys value in new[] { Keys.XButton1, Keys.XButton2, Keys.MButton, Keys.None })
         {
@@ -362,6 +386,7 @@ internal sealed class ShortcutDialog : Form
         using (var rule = new Pen(Color.FromArgb(228, 234, 236)))
         {
             g.DrawLine(rule, 32, 224, 528, 224);
+            g.DrawLine(rule, 32, 305, 528, 305);
             g.DrawLine(rule, 0, footer, Width, footer);
         }
         using (var pen = new Pen(Teal, 2.1f))
@@ -375,6 +400,9 @@ internal sealed class ShortcutDialog : Form
             g.DrawLine(pen, 40, 195, 50, 195);
             g.DrawLines(pen, new[] { new Point(55, 255), new Point(55, 266), new Point(35, 266) });
             g.DrawLines(pen, new[] { new Point(42, 259), new Point(35, 266), new Point(42, 273) });
+            g.DrawEllipse(pen, 34, 334, 22, 22);
+            g.DrawEllipse(pen, 40, 334, 10, 22);
+            g.DrawLine(pen, 34, 345, 56, 345);
         }
     }
 

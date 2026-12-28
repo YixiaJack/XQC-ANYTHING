@@ -14,11 +14,15 @@ internal static class ShortcutTests
     {
         string error;
         Require(Shortcuts.Load(file, out error) == Shortcuts.Defaults && error == null, "First launch");
-        var keys = new Shortcuts(Keys.Control | Keys.Shift | Keys.D, Keys.None, false);
+        var keys = new Shortcuts(Keys.Control | Keys.Shift | Keys.D, Keys.None, false, "en");
         keys.Save(file);
         var saved = Shortcuts.Load(file, out error);
         Require(error == null && saved.Dictate == keys.Dictate && saved.Submit == Keys.None &&
-                !saved.ShowOnStart, "Persist a keyboard shortcut and no Enter");
+                !saved.ShowOnStart && saved.Mode == "en", "Persist language, a keyboard shortcut and no Enter");
+        File.WriteAllLines(file, new[] { "dictate=XButton2", "submit=None", "show=False" });
+        var legacy = Shortcuts.Load(file, out error);
+        Require(error == null && legacy.Mode == "auto" && legacy.Dictate == Keys.XButton2 &&
+                legacy.Submit == Keys.None && !legacy.ShowOnStart, "Preserve v1.1 shortcuts");
         Require(saved.For(Keys.None) == InputAction.None && saved.For(Keys.XButton2) == InputAction.None,
                 "Disabled Enter does not bind anything");
         Require(Shortcuts.Name(saved.Dictate) == "Ctrl + Shift + D", "Format a keyboard shortcut");

@@ -131,6 +131,7 @@ def main():
         if not args.prepare or not EXE.is_file():
             build()
         models.fetch(ROOT / "model", models.ZIPFORMER, models.CPU_FILES)
+        models.fetch(ROOT / "model/english", models.ENGLISH, models.ENGLISH_FILES)
         if args.samples:
             models.fetch(
                 ROOT / "samples", models.ZIPFORMER + "/test_wavs", models.SAMPLES

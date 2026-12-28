@@ -3,9 +3,19 @@
 听写 1.5
 语音识别 1.5
 GitHub 2.0 GIT_HUB
+GitHub_Desktop 1.6 GIT_HUB_DESKTOP
 Python 1.5
 Windows 1.5
 OpenAI 1.6 OPEN_AI
 Codex 1.5
+ChatGPT 1.8 CHAT_GPT CHAT_G_P_T
+Claude 1.6
 VS_Code 1.5 V_S_CODE
+Visual_Studio_Code 1.5
+Docker 1.5
+JavaScript 1.5 JAVA_SCRIPT
+TypeScript 1.5 TYPE_SCRIPT
+NVIDIA 1.5
+PowerShell 1.5 POWER_SHELL
+Unreal_Engine 1.5
 XQC_ANYTHING 2.0 X_Q_C_ANYTHING

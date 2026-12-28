@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 import wave
+from collections import deque
 from contextlib import suppress
 from pathlib import Path
 
@@ -20,6 +21,7 @@ import sounddevice as sd
 HOME = Path(__file__).resolve().parent
 # The tray launches this script with -I, which excludes the script directory.
 sys.path.insert(0, str(HOME))
+from bilingual import Terms, Writer, english_dominant
 from vocabulary import StableText, load_vocabulary
 
 
@@ -30,6 +32,7 @@ class Turbo:
         self.q = queue.Queue(1)
         self.latest = None
         self.ready = False
+        self.updated = threading.Event()
         self.py = HOME / "gpu-runtime/Scripts/python.exe"
         self.enabled = (
             self.py.is_file()
@@ -41,17 +44,26 @@ class Turbo:
         if self.enabled:
             threading.Thread(target=self.run, daemon=True).start()
 
-    def offer(self, sid, at, data):
+    def offer(self, sid, sample, data, english=False):
         if not self.enabled:
             return
-        try:
-            self.q.put_nowait((sid, at, data))
-        except queue.Full:
-            pass
+        # Keep only the newest pending window while the GPU is busy.
+        with suppress(queue.Empty):
+            self.q.get_nowait()
+        self.q.put_nowait((sid, sample, data, english))
 
-    def result(self, sid, tick):
-        r = self.latest
-        return r[2] if r and r[0] is sid and -4 <= r[1] - tick <= 39 else ()
+    def result(self, sid, sample, english, final=False):
+        deadline = time.monotonic() + (0.56 if final else 0)
+        while self.ready:
+            self.updated.clear()
+            result = self.latest
+            valid = result and result[0] is sid and result[2] == english
+            if valid and result[1] == sample:
+                return result[3]
+            if time.monotonic() >= deadline:
+                return result[3] if valid and 0 <= sample - result[1] <= 24000 else ""
+            self.updated.wait(max(0, deadline - time.monotonic()))
+        return ""
 
     def run(self):
         p = None
@@ -68,7 +80,7 @@ class Turbo:
 
         while True:
             try:
-                sid, tick, buf = self.q.get(timeout=75)
+                sid, sample, buf, english = self.q.get(timeout=75)
             except queue.Empty:
                 close()
                 p = None
@@ -95,9 +107,10 @@ class Turbo:
                     self.ready = True
                 if buf is None:
                     continue
-                p.stdin.write(struct.pack("<I", len(buf)) + buf)
+                p.stdin.write(struct.pack("<IB", len(buf), int(english)) + buf)
                 p.stdin.flush()
-                self.latest = (sid, tick, json.loads(p.stdout.readline()))
+                self.latest = (sid, sample, english, json.loads(p.stdout.readline()))
+                self.updated.set()
             except (OSError, ValueError, RuntimeError):
                 close()
                 p = None
@@ -115,6 +128,10 @@ rec = so.OnlineRecognizer.from_transducer(
     decoder="decoder-epoch-99-avg-1.onnx",
     joiner="joiner-epoch-99-avg-1.int8.onnx",
     num_threads=2,
+    enable_endpoint_detection=True,
+    rule1_min_trailing_silence=2.4,
+    rule2_min_trailing_silence=0.90,
+    rule3_min_utterance_length=305,
     decoding_method="modified_beam_search",
     max_active_paths=14,
     modeling_unit="cjkchar+bpe",
@@ -124,63 +141,136 @@ rec = so.OnlineRecognizer.from_transducer(
 )
 
 
+terms = Terms(vocabulary)
+english_rec = so.OnlineRecognizer.from_transducer(
+    tokens="english/tokens.txt",
+    encoder="english/encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
+    decoder="english/decoder-epoch-99-avg-1-chunk-16-left-128.onnx",
+    joiner="english/joiner-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
+    num_threads=2,
+    decoding_method="modified_beam_search",
+    max_active_paths=8,
+)
+
+
 def emit(msg):
     print(msg, flush=True)
 
 
+def advance(engine, stream, samples, final):
+    stream.accept_waveform(16000, samples)
+    if final:
+        stream.accept_waveform(16000, np.zeros(12800, dtype=np.float32))
+        stream.input_finished()
+    changed = False
+    while engine.is_ready(stream):
+        engine.decode_stream(stream)
+        changed = True
+    return changed or final
+
+
 class Decoder:
-    def __init__(self, send):
+    def __init__(self, send, mode="auto"):
+        self.mode = mode
+        self.send = send
+        self.writer = Writer(send, terms)
+        self.fast = StableText(vocabulary) if mode == "fast" else None
+        self.reset()
+
+    def reset(self):
         self.sid = object()
         self.window = bytearray()
-        self.samples = 0
-        if not turbo.ready:
-            turbo.offer(self.sid, 0, None)
+        self.samples = self.last_offer = self.quiet = 0
+        self.signal = False
+        self.evidence = deque(maxlen=8)
         self.s = rec.create_stream()
-        self.out = StableText(vocabulary, lambda tick: turbo.result(self.sid, tick))
-        self.send = send
-
-    def read(self, final):
-        result = rec.get_result_all(self.s)
-        if (
-            not final
-            and turbo.ready
-            and any(
-                t.strip().isascii() and t.strip() and round(v * 25) > self.out.until
-                for t, v in zip(result.tokens[-12:], result.timestamps[-12:])
-            )
-        ):
-            turbo.offer(self.sid, round(self.samples / 640), bytes(self.window))
-        text = self.out.take(result.tokens, result.timestamps, final)
-        if text:
-            self.send(text)
+        self.en = None if self.fast else english_rec.create_stream()
+        self.writer.reset_phrase()
+        if not self.fast and not turbo.ready:
+            turbo.offer(self.sid, 0, None)
 
     def feed(self, a, final=False):
         self.samples += len(a)
-        # Keep at most four seconds for GPU corroboration. CPU mode needs no copy.
+        # Some English models produce a short phrase even for all-zero PCM.
+        # Require an actual varying signal in this phrase before typing anything.
+        if not self.signal and len(a):
+            self.signal = bool(np.std(a) >= 0.008 and np.max(np.abs(a)) >= 0.025)
+        changed = advance(rec, self.s, a, final)
+        if self.fast:
+            if changed and self.signal:
+                result = rec.get_result_all(self.s)
+                text = self.fast.take(result.tokens, result.timestamps, final)
+                if text:
+                    self.send(text)
+            return
+
+        advance(english_rec, self.en, a, final)
+        # Limit the optional second recognizer to a short, in-memory speech window.
         if turbo.enabled:
             self.window.extend(a.astype("<f4", copy=False).tobytes())
-            if len(self.window) > 256000:
-                del self.window[:-256000]
-        self.s.accept_waveform(16000, a)
-        if final:
-            self.s.accept_waveform(16000, np.zeros(12800, dtype=np.float32))
-            self.s.input_finished()
-        while rec.is_ready(self.s):
-            rec.decode_stream(self.s)
-            if not final:
-                self.read(False)
-        if final:
-            self.read(True)
+            if len(self.window) > 16000 * 4 * 12:
+                del self.window[: -16000 * 4 * 12]
+        if len(a):
+            self.quiet = self.quiet + len(a) if np.max(np.abs(a)) < 0.055 else 0
+        if not changed:
+            return
+        # An unfamiliar English phrase can look like silence to the bilingual
+        # recognizer. Never split while the microphone is still picking up speech.
+        endpoint = not final and self.quiet >= 6400 and rec.is_endpoint(self.s)
+        if endpoint:
+            empty = np.zeros(0, dtype=np.float32)
+            advance(rec, self.s, empty, True)
+            advance(english_rec, self.en, empty, True)
+        if self.signal:
+            self.read(final or endpoint)
+        if endpoint:
+            self.reset()
+
+    def read(self, final):
+        bilingual = rec.get_result(self.s)
+        english = english_rec.get_result(self.en)
+        use_english = (
+            self.mode == "en"
+            or english_dominant(bilingual)
+            or (not bilingual and len(english.split()) >= 3)
+        )
+        primary = english if use_english else bilingual
+        if not primary:
+            return
+        words = terms.split(primary)
+        if use_english and bilingual:
+            words = terms.refine(words, bilingual, False)
+            # A later beam revision can drop an earlier English phrase. Keep
+            # short, recent context for three-way spelling agreement.
+            if turbo.ready and (
+                not self.evidence or self.evidence[-1] != bilingual[-120:]
+            ):
+                self.evidence.append(bilingual[-120:])
+        if turbo.ready and self.samples >= 4000:
+            if final or self.samples - self.last_offer >= 12800:
+                turbo.offer(self.sid, self.samples, bytes(self.window), use_english)
+                self.last_offer = self.samples
+            proposal = turbo.result(self.sid, self.samples, use_english, final)
+            if proposal:
+                evidence = self.evidence if use_english else ()
+                words = terms.refine(words, proposal, not use_english, evidence)
+        hold = (5 if use_english else 4) if turbo.ready else 1
+        # Keep a possible two-word name together across a delayed second opinion.
+        split = len(words) - hold
+        if split > 0 and words[split - 1 : split + 1] == ["get", "up"]:
+            hold += 1
+        self.writer.update(words, final, hold)
 
 
 def check():
     """Smoke-test without a hook, microphone, GPU, or injected keystrokes."""
-    output = []
-    silent = Decoder(output.append)
-    silent.feed(np.zeros(32000, dtype=np.float32), True)
-    if output:
-        raise RuntimeError("Unexpected output for silence")
-    print("Silence test passed.")
+    for mode in ("auto", "en", "fast"):
+        output = []
+        silent = Decoder(output.append, mode)
+        silent.feed(np.zeros(32000, dtype=np.float32), True)
+        if output:
+            raise RuntimeError(f"Unexpected output for silence in {mode}")
+    print("Silence tests passed for all three modes.")
     if "--samples" not in sys.argv:
         return
     for name in ("0.wav", "1.wav"):
@@ -228,6 +318,72 @@ def selected():
     return inputs[0]
 
 
+def listen(commands, mode):
+    decoder = Decoder(
+        lambda text: emit("TEXT " + base64.b64encode(text.encode()).decode()), mode
+    )
+    dev = selected()
+    emit("DEVICE " + str(dev["index"]))
+    frames = queue.Queue(40)
+    lost = threading.Event()
+    gain = 18.0
+    seq = 0
+
+    def receive(data, count, timing, status):
+        # PortAudio must keep draining the mic while a phrase is being finalized.
+        if status.input_overflow:
+            lost.set()
+        try:
+            frames.put_nowait(data[:, 0].copy())
+        except queue.Full:
+            lost.set()
+
+    def process(x):
+        nonlocal gain, seq
+        peak = float(np.abs(x).max())
+        target = min(24.0, 0.4 / max(peak, 1.0e-6))
+        gain = min(target, gain + 0.12 * (target - gain))
+        seq += 1
+        if seq % 2 == 0:
+            level = 100 + 40 * np.log10(max(1.0e-6, peak * gain))
+            emit(f"LEVEL {int(max(0, min(100, level)))}")
+        decoder.feed(np.ascontiguousarray(x * gain, dtype=np.float32))
+
+    with sd.InputStream(
+        device=dev["index"],
+        samplerate=16000,
+        channels=1,
+        dtype="float32",
+        blocksize=1280,
+        latency="low",
+        callback=receive,
+    ) as mic:
+        emit("OPEN")
+        end = time.monotonic() + 300
+        while time.monotonic() < end:
+            try:
+                action = commands.get_nowait()
+            except queue.Empty:
+                action = None
+            if action in ("CANCEL", "QUIT"):
+                return action
+            if action == "STOP":
+                break
+            if lost.is_set() or not mic.active:
+                raise RuntimeError("Audio input interrupted")
+            try:
+                block = frames.get(timeout=0.12)
+            except queue.Empty:
+                continue
+            process(block)
+    if lost.is_set():
+        raise RuntimeError("Audio input overflow")
+    while not frames.empty():
+        process(frames.get_nowait())
+    decoder.feed(np.zeros(0, dtype=np.float32), True)
+    return "STOP"
+
+
 def serve():
     commands = queue.Queue()
 
@@ -243,49 +399,11 @@ def serve():
         cmd = commands.get()
         if cmd == "QUIT":
             return
-        if cmd != "START":
+        if cmd not in ("START", "START auto", "START en", "START fast"):
             continue
         try:
-            d = Decoder(
-                lambda text: emit("TEXT " + base64.b64encode(text.encode()).decode())
-            )
-            action = None
-            end = time.monotonic() + 300
-            dev = selected()
-            emit("DEVICE " + str(dev["index"]))
-            gain = 18.0
-            n = 0
-            with sd.InputStream(
-                device=dev["index"],
-                samplerate=16000,
-                channels=1,
-                dtype="float32",
-                blocksize=1280,
-                latency="low",
-            ) as mic:
-                emit("OPEN")
-                while time.monotonic() < end:
-                    try:
-                        action = commands.get_nowait()
-                    except queue.Empty:
-                        action = None
-                    if action in ("STOP", "CANCEL", "QUIT"):
-                        break
-                    a, _ = mic.read(1280)
-                    x = a[:, 0]
-                    peak = float(np.abs(x).max())
-                    target = min(24.0, 0.4 / max(peak, 1.0e-6))
-                    gain = min(target, gain + 0.12 * (target - gain))
-                    n += 1
-                    if n % 2 == 0:
-                        level = 100 + 40 * np.log10(max(1.0e-6, peak * gain))
-                        emit(f"LEVEL {int(max(0, min(100, level)))}")
-                    d.feed(np.ascontiguousarray(x * gain, dtype=np.float32))
-            if action == "QUIT":
+            if listen(commands, cmd.partition(" ")[2] or "auto") == "QUIT":
                 return
-            if action != "CANCEL":
-                d.feed(np.zeros(0, dtype=np.float32), True)
-            del d
         except (OSError, ValueError, RuntimeError, sd.PortAudioError) as ex:
             emit("ERROR " + type(ex).__name__)
         emit("DONE")

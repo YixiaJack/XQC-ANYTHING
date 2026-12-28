@@ -10,15 +10,22 @@ internal sealed class Shortcuts
 {
     public readonly Keys Dictate, Submit;
     public readonly bool ShowOnStart;
+    public readonly string Mode;
     public static readonly Shortcuts Defaults = new Shortcuts(Keys.XButton1, Keys.XButton2, true);
     public static readonly string SettingsFile = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "XQC-ANYTHING", "shortcuts.ini");
 
-    public Shortcuts(Keys dictate, Keys submit, bool show)
+    public Shortcuts(Keys dictate, Keys submit, bool show, string mode = "auto")
     {
         Dictate = dictate;
         Submit = submit;
         ShowOnStart = show;
+        Mode = mode;
+    }
+
+    public static string ModeName(string mode)
+    {
+        return mode == "en" ? "English · 纯英语" : mode == "fast" ? "双语快速" : "中英自动";
     }
 
     public static bool Mouse(Keys key)
@@ -51,6 +58,8 @@ internal sealed class Shortcuts
                 return "请选择有效的回车按键。";
             if (Dictate == Submit)
                 return "听写和回车不能使用同一个按键，请更换其中一个。";
+            if (Mode != "auto" && Mode != "en" && Mode != "fast")
+                return "请选择听写语言。";
             return null;
         }
     }
@@ -90,13 +99,13 @@ internal sealed class Shortcuts
             string[] lines = File.ReadAllLines(file, Encoding.UTF8);
             Keys dictate, submit;
             bool show;
-            if (lines.Length == 3 && lines[0].StartsWith("dictate=") &&
+            if ((lines.Length == 3 || (lines.Length == 4 && lines[3].StartsWith("mode="))) && lines[0].StartsWith("dictate=") &&
                 lines[1].StartsWith("submit=") && lines[2].StartsWith("show=") &&
                 Enum.TryParse(lines[0].Substring(8), out dictate) &&
                 Enum.TryParse(lines[1].Substring(7), out submit) &&
                 bool.TryParse(lines[2].Substring(5), out show))
             {
-                var result = new Shortcuts(dictate, submit, show);
+                var result = new Shortcuts(dictate, submit, show, lines.Length == 4 ? lines[3].Substring(5) : "auto");
                 if (result.Error == null)
                     return result;
             }
@@ -115,7 +124,7 @@ internal sealed class Shortcuts
         string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllLines(temp, new[] { "dictate=" + Dictate, "submit=" + Submit, "show=" + ShowOnStart },
+            File.WriteAllLines(temp, new[] { "dictate=" + Dictate, "submit=" + Submit, "show=" + ShowOnStart, "mode=" + Mode },
                                new UTF8Encoding(false));
             if (File.Exists(file))
                 File.Replace(temp, file, null);

@@ -1,19 +1,31 @@
 # XQC ANYTHING
 
-在 Windows 上用鼠标或键盘听写中英文。把光标放到输入框，按一下听写键，看到红点后开始说话。文字会陆续出现，再按一次就可以停下来检查。
+在 Windows 上用鼠标或键盘听写中英文。默认自动判断中英混说和连续英语，也可手动选择纯英语。把光标放到输入框，按一下听写键，看到红点后开始说话。文字会陆续出现，再按一次就可以停下来检查。
 
-**[下载 Windows x64 版](https://github.com/YixiaJack/XQC-ANYTHING/releases/latest/download/XQC-ANYTHING-Windows-x64.zip)**　·　[安装](#安装)　·　[按键设置](#按键设置)　·　[自定义词表](#自定义词表)　·　[故障排查](#故障排查)
+**[下载 Windows x64 版](https://github.com/YixiaJack/XQC-ANYTHING/releases/latest/download/XQC-ANYTHING-Windows-x64.zip)**　·　[安装](#安装)　·　[听写语言](#听写语言)　·　[按键设置](#按键设置)　·　[自定义词表](#自定义词表)　·　[故障排查](#故障排查)
 
-![首次启动时的按键设置窗口](docs/shortcuts.png)
+![首次启动时的听写设置窗口](docs/shortcuts.png)
 
 ## 安装
 
 1. 将 [Windows 版 ZIP](https://github.com/YixiaJack/XQC-ANYTHING/releases/latest/download/XQC-ANYTHING-Windows-x64.zip) 完整解压到可写的固定目录，双击 **`XqcAnything.exe`**。第一次打开就能选择听写键和回车键。
 2. 启用语音识别需要 [Python 3.11 x64](https://www.python.org/downloads/release/python-3119/)。如果还没安装，请先安装并保留 Python Launcher。
-3. 点击 **安装并启用**。程序会在解压目录创建独立环境，从 PyPI 安装依赖，并从 Hugging Face 下载约 199 MB 的中英文模型。模型通过 SHA-256 校验后，程序会运行自检并进入系统托盘。
+3. 点击 **安装并启用**。程序会在解压目录创建独立环境，从 PyPI 安装依赖，并从 Hugging Face 下载约 273 MB 的双语和英文模型。模型通过 SHA-256 校验后，程序会运行自检并进入系统托盘。
 4. 打开空白记事本，按听写键试用。以后直接启动 `XqcAnything.exe` 即可。默认使用 CPU，安装完成后可离线听写，无需 API 密钥。
 
 请保留整个解压目录。Windows 发行包中的程序未签名。若想[下载源码](https://github.com/YixiaJack/XQC-ANYTHING/archive/refs/heads/main.zip)自行编译，可在 Windows 10 或 11 x64 上双击 `install.cmd`。脚本调用 .NET Framework 4.x 自带的 C# 编译器，看到 `Checks passed` 后再运行 `XqcAnything.exe`。
+
+## 听写语言
+
+双击托盘图标，或右击图标选择“听写语言”。切换在下次开始听写时生效，重启后会保留。升级时会沿用 v1.1 的按键。
+
+| 模式 | 什么时候用 |
+| --- | --- |
+| **中英自动**（默认） | 中文里穿插英文名词，或者有时说整句英语。程序根据当前语段判断使用双语或英文模型 |
+| **English · 纯英语** | 连续说英文、口述邮件或会议笔记。优先使用专用英文模型，适合不想让英文被写成汉字的情况 |
+| **双语快速** | 想尽快看到文字，或者电脑资源有限。只使用双语模型输出，沿用原版的流式策略 |
+
+自动和纯英语模式会短暂保留句尾几个词来判断拼写。可选 GPU 纠词会参考更多上下文，因此出字可能稍晚。切换语言时可以在句子之间稍作停顿。已写入其他应用的文字不会自动回删。人名、缩写和少见术语仍可能识别错误，发送前请检查。
 
 ## 按键设置
 
@@ -21,7 +33,7 @@
 
 - **键盘快捷键**　选“录入键盘快捷键”，然后按下想用的组合，例如 `Ctrl + Shift + D`。也可单独按 `F1` 至 `F11` 或 `F13` 至 `F24`。字母和数字需搭配 Ctrl 或 Alt。按 Esc 取消录入。
 - **只听写**　把“回车发送”设为“不绑定”，输入完成后自己确认发送。
-- **以后改键**　双击系统托盘里的绿色声波图标，或右击选择“按键设置”。取消勾选“每次启动时显示此窗口”后，下次启动会直接使用上次保存的按键。
+- **以后改键**　双击系统托盘里的绿色声波图标，或右击选择“听写设置”。取消勾选“每次启动时显示此窗口”后，下次启动会直接使用上次保存的按键。
 - **按键冲突**　两个动作不能用同一个键。若其他程序已占用所选的键盘快捷键，保存时会提示重新选择。点击“恢复默认”可恢复两项鼠标映射。
 
 > [!IMPORTANT]
@@ -58,7 +70,7 @@ VS_Code 1.5 V_S_CODE
 
 - 默认使用 Windows 的默认录音设备。可在根目录创建 `microphone.txt`，只写一行设备名称中有辨识度的部分。下次听写时会重新查找。找不到指定设备时会停止录音，移除该文件即可恢复默认。
 - 如需 NVIDIA 显卡辅助英文纠词，在项目目录的 PowerShell 运行 `.\install.cmd --gpu`。需要兼容 CUDA 12 的驱动，会另下载约 1.62 GB 的模型和 GPU 依赖。主识别仍在 CPU 上运行。
-- 辅助模型只核对最近几秒里的英文候选词，纠词范围限于词表。第一个 GPU 空闲显存不足 5 GiB 或辅助进程退出时，CPU 听写仍可使用。创建空文件 `cpu-only.flag` 并重启即可停用辅助模型。
+- 辅助模型只在本机检查最近最多 12 秒的音频。中英混说时结合上下文和词表核对专名。整句英文中，普通词的纠正还要求两个识别器对该词及前后词达成一致。GPU 模块启动时检查首张显卡的可用显存是否超过 5 GiB，运行时不足 3 GiB 会退出，CPU 仍可听写。创建空文件 `cpu-only.flag` 并重启即可停用辅助模型。
 
 ## 数据与隐私
 
@@ -95,6 +107,6 @@ VS_Code 1.5 V_S_CODE
 py -3.11 -m unittest discover -s tests -v
 ```
 
-[`XqcAnything.cs`](XqcAnything.cs) 处理鼠标映射、托盘、浮窗和文字输入。[`ShortcutDialog.cs`](ShortcutDialog.cs) 提供按键设置和首次安装界面。[`Shortcuts.cs`](Shortcuts.cs) 保存按键配置并向 Windows 注册快捷键。[`stream.py`](stream.py) 负责音频采集和流式识别。[`vocabulary.py`](vocabulary.py) 合并英文片段，只提交稳定的文字。[`turbo.py`](turbo.py) 是可选的 GPU 辅助进程。
+[`XqcAnything.cs`](XqcAnything.cs) 处理鼠标映射、托盘、浮窗和文字输入。[`ShortcutDialog.cs`](ShortcutDialog.cs) 提供按键设置和首次安装界面。[`Shortcuts.cs`](Shortcuts.cs) 保存按键配置并向 Windows 注册快捷键。[`stream.py`](stream.py) 负责音频采集和流式识别。[`bilingual.py`](bilingual.py) 选择中英文结果，核对专名并逐步输出稳定的文字。[`vocabulary.py`](vocabulary.py) 处理热词和原版快速模式。[`turbo.py`](turbo.py) 是可选的 GPU 辅助进程。
 
-主识别使用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 和 [中英双语 Zipformer](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/tree/98590b7ed6443e77b714204da2757d75e1a642f4)。可选模块使用 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 和 [Whisper large-v3-turbo](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo/tree/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf)。模型和样音由 [`models.py`](models.py) 从固定版本下载，具体使用条款见各上游项目。
+流式识别使用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)、[专用英文 Zipformer](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/tree/672fbf1b30579d6585301139bb363f42a0ad4a24) 和 [中英双语 Zipformer](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/tree/98590b7ed6443e77b714204da2757d75e1a642f4)。可选模块使用 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 和 [Whisper large-v3-turbo](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo/tree/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf)。模型和样音由 [`models.py`](models.py) 从固定版本下载，具体使用条款见各上游项目。

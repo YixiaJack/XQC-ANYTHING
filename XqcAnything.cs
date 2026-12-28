@@ -12,7 +12,7 @@ using System;
 [assembly: System.Reflection.AssemblyTitle("XQC ANYTHING")]
 [assembly: System.Reflection.AssemblyProduct("XQC ANYTHING")]
 [assembly: System.Reflection.AssemblyDescription("Windows 本地中英文语音输入")]
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
 
 // Float above the active screen without taking keyboard focus.
 internal sealed class SpeechBar : Form
@@ -339,7 +339,7 @@ internal sealed class XqcAnything : ApplicationContext
         pending.Clear();
         elapsed.Restart();
         poll.Start();
-        Command("START");
+        Command("START " + shortcuts.Mode);
     }
     void Stop(bool cancel)
     {
@@ -509,6 +509,7 @@ internal sealed class XqcAnything : ApplicationContext
     readonly Stopwatch keyDelay = new Stopwatch();
     readonly ToolStripMenuItem listenHint = new ToolStripMenuItem { Enabled = false };
     readonly ToolStripMenuItem enterHint = new ToolStripMenuItem { Enabled = false };
+    readonly ToolStripMenuItem language = new ToolStripMenuItem();
     readonly Icon icon = ShortcutDialog.TrayIcon();
     Shortcuts shortcuts = Shortcuts.Defaults;
     InputAction pendingAction;
@@ -731,10 +732,13 @@ internal sealed class XqcAnything : ApplicationContext
 
     static bool NeedsSetup()
     {
-        if (!File.Exists(Engine))
+        if (!File.Exists(Engine) || !File.Exists(Path.Combine(Dir, "bilingual.py")))
             return true;
         foreach (string file in new[] { "tokens.txt", "bpe.vocab", "encoder-epoch-99-avg-1.int8.onnx",
-                                        "decoder-epoch-99-avg-1.onnx", "joiner-epoch-99-avg-1.int8.onnx" })
+                                        "decoder-epoch-99-avg-1.onnx", "joiner-epoch-99-avg-1.int8.onnx",
+                                        @"english\tokens.txt", @"english\encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
+                                        @"english\decoder-epoch-99-avg-1-chunk-16-left-128.onnx",
+                                        @"english\joiner-epoch-99-avg-1-chunk-16-left-128.int8.onnx" })
             if (!File.Exists(Path.Combine(Dir, "model", file)))
                 return true;
         return false;
@@ -789,10 +793,29 @@ internal sealed class XqcAnything : ApplicationContext
     void UpdateMenu()
     {
         auto.Checked = File.Exists(Startup);
+        language.Text = "听写语言 · " + Shortcuts.ModeName(shortcuts.Mode);
+        foreach (ToolStripMenuItem choice in language.DropDownItems)
+            choice.Checked = (string)choice.Tag == shortcuts.Mode;
         listenHint.Text = Shortcuts.Name(shortcuts.Dictate) + "    开始或停止听写";
         enterHint.Text = Shortcuts.Name(shortcuts.Submit) + "    回车发送";
         enterHint.Visible = shortcuts.Submit != Keys.None;
-        tray.Text = "XQC ANYTHING · " + (pause.Checked ? "已暂停" : Shortcuts.Name(shortcuts.Dictate) + " 听写");
+        tray.Text = "XQC ANYTHING · " + (pause.Checked ? "已暂停" : Shortcuts.ModeName(shortcuts.Mode) +
+                    " · " + Shortcuts.Name(shortcuts.Dictate));
+    }
+
+    void ChangeLanguage(string mode)
+    {
+        var changed = new Shortcuts(shortcuts.Dictate, shortcuts.Submit, shortcuts.ShowOnStart, mode);
+        try
+        {
+            changed.Save(Shortcuts.SettingsFile);
+            shortcuts = changed;
+            UpdateMenu();
+        }
+        catch (Exception)
+        {
+            Note("未能保存听写语言，请检查设置目录权限。");
+        }
     }
 
     void SwitchStartup()
@@ -851,7 +874,15 @@ internal sealed class XqcAnything : ApplicationContext
             RestoreBindings();
         };
         auto.Click += delegate { SwitchStartup(); };
-        menu.Items.Add("按键设置…", null, delegate { Configure(false, null); });
+        menu.Items.Add("听写设置…", null, delegate { Configure(false, null); });
+        foreach (string option in new[] { "auto", "en", "fast" })
+        {
+            string mode = option;
+            var item = new ToolStripMenuItem(Shortcuts.ModeName(mode)) { Tag = mode };
+            item.Click += delegate { ChangeLanguage(mode); };
+            language.DropDownItems.Add(item);
+        }
+        menu.Items.Add(language);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(listenHint);
         menu.Items.Add(enterHint);

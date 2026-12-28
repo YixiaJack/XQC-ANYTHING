@@ -13,7 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 @unittest.skipUnless(sys.platform == "win32", "Requires the Windows hotkey API")
 class ShortcutTests(unittest.TestCase):
     def test_settings_and_hotkeys(self):
-        csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+        csc = (
+            Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+        )
         with tempfile.TemporaryDirectory() as folder:
             exe = Path(folder) / "ShortcutTests.exe"
             subprocess.run(
