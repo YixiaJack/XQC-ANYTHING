@@ -14,11 +14,19 @@ internal static class ShortcutTests
     {
         string error;
         Require(Shortcuts.Load(file, out error) == Shortcuts.Defaults && error == null, "First launch");
+        Require(Shortcuts.Defaults.UseWeType && Shortcuts.Defaults.Dictate == Keys.XButton1 &&
+                Shortcuts.Defaults.Submit == Keys.XButton2, "New users start with direct WeType and both side buttons");
         var keys = new Shortcuts(Keys.Control | Keys.Shift | Keys.D, Keys.None, false, "en");
         keys.Save(file);
         var saved = Shortcuts.Load(file, out error);
         Require(error == null && saved.Dictate == keys.Dictate && saved.Submit == Keys.None &&
                 !saved.ShowOnStart && saved.Mode == "en", "Persist language, a keyboard shortcut and no Enter");
+        var online = new Shortcuts(Keys.XButton1, Keys.XButton2, false, Shortcuts.WeTypeMode);
+        online.Save(file);
+        var restored = Shortcuts.Load(file, out error);
+        Require(error == null && restored.UseWeType && !restored.ShowOnStart &&
+                restored.For(Keys.XButton1) == InputAction.Dictate &&
+                restored.For(Keys.XButton2) == InputAction.Submit, "WeType keeps both buttons");
         File.WriteAllLines(file, new[] { "dictate=XButton2", "submit=None", "show=False" });
         var legacy = Shortcuts.Load(file, out error);
         Require(error == null && legacy.Mode == "auto" && legacy.Dictate == Keys.XButton2 &&
@@ -58,6 +66,25 @@ internal static class ShortcutTests
         }
     }
 
+    static void TestFocusHold()
+    {
+        var hold = new FocusHold();
+        Require(!hold.Away && !hold.Observe(true, false, 0), "Initial field");
+        Require(hold.Observe(false, true, 100) && hold.Away, "Popup pauses typing but keeps dictation");
+        Require(!hold.Observe(false, true, 200) && hold.Away, "Only one activation request");
+        hold.Observe(true, false, 400);
+        Require(hold.Away, "Do not type on a brief focus flicker");
+        hold.Observe(false, false, 500);
+        hold.Observe(true, false, 700);
+        hold.Observe(true, false, 859);
+        Require(hold.Away, "Focus must be stable before replay");
+        hold.Observe(true, false, 860);
+        Require(!hold.Away, "Resume input");
+        Require(!hold.Observe(false, false, 1100) && hold.Away, "Do not fight an intentional switch");
+        hold.Reset();
+        Require(!hold.Away, "No stale pause in the next session");
+    }
+
     [STAThread]
     public static int Main(string[] args)
     {
@@ -65,6 +92,7 @@ internal static class ShortcutTests
         {
             TestStorage(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "shortcuts.ini"));
             TestRegistration();
+            TestFocusHold();
             return 0;
         }
         catch (Exception error)

@@ -11,14 +11,15 @@ using System;
 
 [assembly: System.Reflection.AssemblyTitle("XQC ANYTHING")]
 [assembly: System.Reflection.AssemblyProduct("XQC ANYTHING")]
-[assembly: System.Reflection.AssemblyDescription("Windows 本地中英文语音输入")]
-[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyDescription("Windows 侧键听写 · 微信联网直输和本地识别")]
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
 
 // Float above the active screen without taking keyboard focus.
 internal sealed class SpeechBar : Form
 {
     public Action FinishAction, CancelAction;
     public int Seconds, Level, Count;
+    public bool Waiting, Finished;
     readonly Font timeFont = new Font("Segoe UI", 11, FontStyle.Regular, GraphicsUnit.Pixel);
     public SpeechBar()
     {
@@ -66,7 +67,6 @@ internal sealed class SpeechBar : Form
     {
         Rectangle area = Screen.FromHandle(target).WorkingArea;
         Location = new Point(area.Left + (area.Width - Width) / 2, area.Bottom - Height - 24);
-        Level = Count = Seconds = 0;
         Show();
         Invalidate();
     }
@@ -81,8 +81,10 @@ internal sealed class SpeechBar : Form
     {
         Graphics g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        using (SolidBrush red = new SolidBrush(Color.FromArgb(255, 100, 96))) g.FillEllipse(red, 9, 9, 6, 6);
-        TextRenderer.DrawText(g, string.Format("{0:00}:{1:00}", Seconds / 60, Seconds % 60), timeFont,
+        using (SolidBrush dot = new SolidBrush(Waiting ? Color.FromArgb(255, 192, 67) : Color.FromArgb(255, 100, 96)))
+            g.FillEllipse(dot, 9, 9, 6, 6);
+        string caption = Finished ? "待写入" : string.Format("{0:00}:{1:00}", Seconds / 60, Seconds % 60);
+        TextRenderer.DrawText(g, caption, timeFont,
                               new Rectangle(18, 0, 34, 24), Color.White,
                               TextFormatFlags.NoPadding | TextFormatFlags.SingleLine |
                                   TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
@@ -113,6 +115,20 @@ internal sealed class XqcAnything : ApplicationContext
     static extern IntPtr CallNextHookEx(IntPtr hook, int n, IntPtr msg, IntPtr data);
     [DllImport("user32.dll")]
     static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
+    [DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    static extern bool GetLastInputInfo(ref LastInput info);
+    [StructLayout(LayoutKind.Sequential)]
+    struct LastInput { public uint size, tick; }
     [DllImport("user32.dll")]
     static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
     [DllImport("user32.dll")]
@@ -162,7 +178,13 @@ internal sealed class XqcAnything : ApplicationContext
     readonly Stopwatch finishing = new Stopwatch();
     readonly StringBuilder pending = new StringBuilder();
     Process worker;
+    bool online;
     bool ready, listening, stopping, discard, submitOnDone, awaitEnter;
+    bool recognitionDone, pinnedByUs;
+    readonly FocusHold hold = new FocusHold();
+    readonly Stopwatch waitForField = new Stopwatch();
+    uint destinationThread, lastInput;
+    int destinationProcess;
     readonly Stopwatch enterDelay = new Stopwatch();
     readonly Stopwatch lastPress = new Stopwatch();
     readonly Stopwatch lastEnter = new Stopwatch();
@@ -190,9 +212,11 @@ internal sealed class XqcAnything : ApplicationContext
         lastPress.Restart();
         if (listening || stopping)
         {
-            if (target != destination || !Focused())
+            if (target != destination || !Focused() || hold.Away)
             {
-                Stop(true);
+                submitOnDone = false;
+                Stop(false);
+                Note("已结束听写。返回原输入框后只补文字，不回车。");
                 return;
             }
             submitOnDone = true;
@@ -226,7 +250,7 @@ internal sealed class XqcAnything : ApplicationContext
         try
         {
             File.WriteAllText(Path.Combine(Dir, "last-state.txt"),
-                              DateTime.Now.ToString("s") + " " + state + " max=" + high +
+                              DateTime.Now.ToString("s") + " " + (online ? "wechat-" : "") + state + " max=" + high +
                                   " decoded=" + bar.Count + " sent=" + written);
         }
         catch
@@ -239,12 +263,16 @@ internal sealed class XqcAnything : ApplicationContext
     }
     void Boot()
     {
+        if (worker != null && online != shortcuts.UseWeType)
+            Shutdown();
         if (worker != null)
             return;
+        online = shortcuts.UseWeType;
         try
         {
             var p = new Process();
-            p.StartInfo = new ProcessStartInfo(Engine, "-I -B -X utf8 stream.py") {
+            string script = online ? "wetype_stream.py" : "stream.py";
+            p.StartInfo = new ProcessStartInfo(online ? Shortcuts.CloudPython : Engine, "-I -B -X utf8 " + script) {
                 WorkingDirectory = Dir,       UseShellExecute = false,       CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
             };
@@ -271,7 +299,7 @@ internal sealed class XqcAnything : ApplicationContext
         catch
         {
             Shutdown();
-            Note("无法加载本地识别模型。");
+            Note(online ? "微信识别组件未能启动。可从听写模式切换到中英自动。" : "无法加载本地识别模型。");
         }
     }
     void Shutdown()
@@ -310,10 +338,69 @@ internal sealed class XqcAnything : ApplicationContext
             Note("识别服务已断开，请重新按听写键。");
         }
     }
+    static uint InputStamp()
+    {
+        var info = new LastInput { size = 8 };
+        return GetLastInputInfo(ref info) ? info.tick : 0;
+    }
+
+    bool DestinationAlive()
+    {
+        int pid;
+        return destination != IntPtr.Zero && destinationThread != 0 &&
+            GetWindowThreadProcessId(destination, out pid) == destinationThread && pid == destinationProcess;
+    }
+
+    static bool SetPinned(IntPtr window, bool on)
+    {
+        // Preserve position, size, owner order and activation.
+        return SetWindowPos(window, new IntPtr(on ? -1 : -2), 0, 0, 0, 0, 0x0213);
+    }
+
+    void Unpin()
+    {
+        if (pinnedByUs && DestinationAlive())
+            SetPinned(destination, false);
+        pinnedByUs = false;
+    }
+
     bool Focused()
     {
-        return destination != IntPtr.Zero && GetForegroundWindow() == destination && Eligible(destination) &&
+        return DestinationAlive() && GetForegroundWindow() == destination && IsWindowEnabled(destination) &&
+               IsWindowVisible(destination) && !IsIconic(destination) && Eligible(destination) &&
                (initialField == IntPtr.Zero || Field(destination) == initialField);
+    }
+
+    void CheckFocus()
+    {
+        if (discard || destination == IntPtr.Zero)
+            return;
+        if (pause.Checked || !DestinationAlive())
+        {
+            Stop(true);
+            return;
+        }
+        bool focused = Focused();
+        bool wasWaiting = hold.Away;
+        uint stamp = InputStamp();
+        bool popup = lastInput != 0 && stamp == lastInput && !Modifier() &&
+                     GetForegroundWindow() != destination && !IsIconic(destination) &&
+                     IsWindowVisible(destination) && IsWindowEnabled(destination);
+        bool restore = hold.Observe(focused, popup, elapsed.ElapsedMilliseconds);
+        if (!focused)
+            submitOnDone = false;
+        else if (!hold.Away)
+            lastInput = stamp;
+        if (wasWaiting != hold.Away)
+        {
+            bar.Waiting = hold.Away;
+            bar.Invalidate();
+            Status(hold.Away ? "buffering" : "resumed");
+        }
+        // One normal activation request on an unsolicited focus change. Never
+        // fight Alt+Tab, a mouse click, a modal dialog or a minimized window.
+        if (restore && listening && !recognitionDone)
+            SetForegroundWindow(destination);
     }
     void Begin(IntPtr target)
     {
@@ -327,13 +414,23 @@ internal sealed class XqcAnything : ApplicationContext
         if (!ready)
         {
             Boot();
-            Note("正在加载本地模型，稍后请再按一次。");
+            Note(online ? "正在启动微信听写，稍后请再按一次。" : "正在加载本地模型，稍后请再按一次。");
             return;
         }
-        high = written = bar.Count = 0;
-        Status("pressed");
+        high = written = bar.Count = bar.Seconds = bar.Level = 0;
+        bar.Waiting = bar.Finished = false;
+        hold.Reset();
         destination = target;
+        destinationThread = GetWindowThreadProcessId(target, out destinationProcess);
         initialField = Field(target);
+        if (!Focused())
+        {
+            ResetSession();
+            return;
+        }
+        lastInput = InputStamp();
+        pinnedByUs = (GetStyle(target, -20) & 8) == 0 && SetPinned(target, true);
+        Status("pressed");
         listening = true;
         discard = false;
         pending.Clear();
@@ -348,6 +445,13 @@ internal sealed class XqcAnything : ApplicationContext
             discard = true;
             submitOnDone = false;
             pending.Clear();
+            Unpin();
+            if (recognitionDone || awaitEnter)
+            {
+                Status("cancelled");
+                ResetSession();
+                return;
+            }
         }
         if (!listening)
             return;
@@ -359,6 +463,12 @@ internal sealed class XqcAnything : ApplicationContext
     }
     void ResetSession()
     {
+        Unpin();
+        hold.Reset();
+        waitForField.Reset();
+        recognitionDone = false;
+        destinationThread = lastInput = 0;
+        destinationProcess = 0;
         bar.Hide();
         poll.Stop();
         submitOnDone = awaitEnter = false;
@@ -374,7 +484,7 @@ internal sealed class XqcAnything : ApplicationContext
         if (line == null)
         {
             Shutdown();
-            Note("识别服务已退出。请运行 install.cmd 检查环境和词表。");
+            Note(online ? "微信听写已退出。可从托盘切回中英自动。" : "识别服务已退出。请运行 install.cmd 检查环境和词表。");
             return;
         }
         if (line == "READY")
@@ -385,8 +495,7 @@ internal sealed class XqcAnything : ApplicationContext
         }
         if (!listening && !stopping)
             return;
-        if (!Focused())
-            Stop(true);
+        CheckFocus();
         if (line.StartsWith("LEVEL ") && listening)
         {
             int level;
@@ -409,7 +518,11 @@ internal sealed class XqcAnything : ApplicationContext
         {
             discard = true;
             submitOnDone = false;
-            Note("录音未能完成，已取消发送。");
+            pending.Clear();
+            Status("error");
+            Note(line == "ERROR network" ? "微信识别连接中断，已取消回车。可从听写模式切换到中英自动。" :
+                 line == "ERROR revised" ? "识别结果变动较大，请检查原文。已取消回车。" :
+                 "录音未能完成，已取消发送。");
         }
         if (!discard && line.StartsWith("TEXT "))
         {
@@ -420,48 +533,92 @@ internal sealed class XqcAnything : ApplicationContext
         }
         if (line == "DONE")
         {
-            Flush();
-            if (submitOnDone && !discard && Focused() && !Modifier() && !pause.Checked &&
-                pending.Length == 0 && written == bar.Count)
-            {
-                submitOnDone = false;
-                awaitEnter = true;
-                enterDelay.Restart();
-                return;
-            }
-            if (submitOnDone && !discard)
-                Note("文字未完全写入，已取消发送。");
-            Status(discard ? "focus-lost-or-cancelled" : "ended");
-            if (!discard && bar.Count == 0 && elapsed.Elapsed.TotalSeconds > 2)
-                Note(high < 18 ? "未收到清晰的声音。请检查麦克风是否静音、是否对准嘴边。"
-                               : "未识别到语音。请对准麦克风正常说话。");
-            ResetSession();
+            recognitionDone = true;
+            listening = false;
+            stopping = true;
+            CompleteDictation();
         }
+    }
+    void CompleteDictation()
+    {
+        Flush();
+        if (!recognitionDone)
+            return;
+        if (!discard && pending.Length != 0)
+        {
+            if (!waitForField.IsRunning)
+            {
+                waitForField.Restart();
+                if (hold.Away || !Focused())
+                {
+                    submitOnDone = false;
+                    Unpin();
+                    bar.Waiting = bar.Finished = true;
+                    bar.Present(destination);
+                    Status("waiting-for-field");
+                    Note("已停止录音。两分钟内回到原输入框会自动补字，右击计时条可取消。");
+                }
+            }
+            if (waitForField.Elapsed.TotalSeconds > 120)
+            {
+                Note("等待原输入框超时，未写入的文字已清除。");
+                Stop(true);
+            }
+            return;
+        }
+        bar.Hide();
+        if (submitOnDone && !discard && !hold.Away && Focused() && !Modifier() && !pause.Checked &&
+            written > 0 && written == bar.Count)
+        {
+            submitOnDone = false;
+            awaitEnter = true;
+            enterDelay.Restart();
+            return;
+        }
+        if (submitOnDone && !discard && bar.Count != 0)
+            Note("文字未完全写入，已取消发送。");
+        Status(discard ? "focus-lost-or-cancelled" : "ended");
+        if (!discard && bar.Count == 0 && elapsed.Elapsed.TotalSeconds > 2)
+            Note(high < 18 ? "未收到清晰的声音。请检查麦克风是否静音、是否对准嘴边。"
+                           : "未识别到语音。请对准麦克风正常说话。");
+        ResetSession();
     }
     void Flush()
     {
-        if (pending.Length == 0 || discard || !Focused() || Modifier())
+        if (pending.Length == 0 || discard || hold.Away || !Focused() || Modifier())
             return;
-        Input[] strokes = Literal(pending.ToString());
-        pending.Clear();
+        int count = Math.Min(64, pending.Length);
+        Input[] strokes = Literal(pending.ToString(0, count));
         if (strokes.Length == 0)
+        {
+            pending.Remove(0, count);
             return;
-        if (!Focused() ||
-            SendInput((uint)strokes.Length, strokes, Marshal.SizeOf(typeof(Input))) != strokes.Length)
+        }
+        if (!Focused() || Modifier())
+            return;
+        if (SendInput((uint)strokes.Length, strokes, Marshal.SizeOf(typeof(Input))) != strokes.Length)
         {
             Stop(true);
             Note("未能写入文字，请检查输入位置或应用权限。");
         }
         else
+        {
+            pending.Remove(0, count);
+            lastInput = InputStamp();
+            bool first = written == 0;
             written += strokes.Length / 2;
+            if (online && first && listening)
+                Status("typing");
+        }
     }
     void Tick()
     {
-        if (!Focused() || pause.Checked)
-            Stop(true);
+        CheckFocus();
+        if (destination == IntPtr.Zero)
+            return;
         if (awaitEnter)
         {
-            if (discard || Modifier() || enterDelay.ElapsedMilliseconds > 900)
+            if (discard || hold.Away || !Focused() || Modifier() || enterDelay.ElapsedMilliseconds > 900)
             {
                 Status("submit-cancelled");
                 ResetSession();
@@ -473,6 +630,11 @@ internal sealed class XqcAnything : ApplicationContext
                 Status(ok ? "submitted" : "submit-cancelled");
                 ResetSession();
             }
+            return;
+        }
+        if (recognitionDone)
+        {
+            CompleteDictation();
             return;
         }
         if (listening)
@@ -492,9 +654,12 @@ internal sealed class XqcAnything : ApplicationContext
                 bar.Invalidate();
             }
         }
-        if (stopping && finishing.Elapsed.TotalSeconds > 3)
+        if (stopping && finishing.Elapsed.TotalSeconds > (online ? 9 : 3))
         {
             Shutdown();
+            Note("听写结束超时，已取消回车。");
+            if (!pause.Checked)
+                Boot();
             return;
         }
         Flush();
@@ -698,6 +863,8 @@ internal sealed class XqcAnything : ApplicationContext
 
     string Apply(Shortcuts value)
     {
+        if (value.UseWeType && !Shortcuts.CloudAvailable())
+            return "未找到微信联网组件，请改选本地模式。";
         string error = Arm(value);
         if (error != null)
             return error;
@@ -744,7 +911,7 @@ internal sealed class XqcAnything : ApplicationContext
         return false;
     }
 
-    bool Configure(bool first, string error)
+    bool Configure(bool first, string error, string suggested = null)
     {
         if (editing)
             return false;
@@ -754,7 +921,9 @@ internal sealed class XqcAnything : ApplicationContext
         Disarm();
         tray.Visible = false;
         bool ok;
-        using (var dialog = new ShortcutDialog(shortcuts, first, NeedsSetup(), error, Apply))
+        var selection = suggested == null ? shortcuts :
+            new Shortcuts(shortcuts.Dictate, shortcuts.Submit, shortcuts.ShowOnStart, suggested);
+        using (var dialog = new ShortcutDialog(selection, first, NeedsSetup(), error, Apply))
             ok = dialog.ShowDialog() == DialogResult.OK;
         editing = false;
         if (!first)
@@ -762,7 +931,7 @@ internal sealed class XqcAnything : ApplicationContext
             tray.Visible = true;
             if (!ok)
                 RestoreBindings();
-            else if (!pause.Checked)
+            else
                 Boot();
         }
         UpdateMenu();
@@ -773,7 +942,8 @@ internal sealed class XqcAnything : ApplicationContext
     {
         string error;
         shortcuts = Shortcuts.Load(Shortcuts.SettingsFile, out error);
-        bool configure = shortcuts.ShowOnStart || NeedsSetup() || error != null;
+        bool missing = shortcuts.UseWeType ? !Shortcuts.CloudAvailable() : NeedsSetup();
+        bool configure = !File.Exists(Shortcuts.SettingsFile) || shortcuts.ShowOnStart || missing || error != null;
         if (!configure)
             error = Arm(shortcuts);
         if (configure || error != null)
@@ -793,7 +963,7 @@ internal sealed class XqcAnything : ApplicationContext
     void UpdateMenu()
     {
         auto.Checked = File.Exists(Startup);
-        language.Text = "听写语言 · " + Shortcuts.ModeName(shortcuts.Mode);
+        language.Text = "听写模式 · " + Shortcuts.ModeName(shortcuts.Mode);
         foreach (ToolStripMenuItem choice in language.DropDownItems)
             choice.Checked = (string)choice.Tag == shortcuts.Mode;
         listenHint.Text = Shortcuts.Name(shortcuts.Dictate) + "    开始或停止听写";
@@ -805,16 +975,29 @@ internal sealed class XqcAnything : ApplicationContext
 
     void ChangeLanguage(string mode)
     {
+        if (mode == shortcuts.Mode)
+            return;
+        if (listening || stopping || awaitEnter)
+        {
+            Note("请先结束听写，再切换模式。");
+            return;
+        }
+        if (mode == Shortcuts.WeTypeMode || NeedsSetup())
+        {
+            Configure(false, null, mode);
+            return;
+        }
         var changed = new Shortcuts(shortcuts.Dictate, shortcuts.Submit, shortcuts.ShowOnStart, mode);
         try
         {
             changed.Save(Shortcuts.SettingsFile);
             shortcuts = changed;
             UpdateMenu();
+            Boot();
         }
         catch (Exception)
         {
-            Note("未能保存听写语言，请检查设置目录权限。");
+            Note("未能保存听写模式，请检查设置目录权限。");
         }
     }
 
@@ -875,7 +1058,7 @@ internal sealed class XqcAnything : ApplicationContext
         };
         auto.Click += delegate { SwitchStartup(); };
         menu.Items.Add("听写设置…", null, delegate { Configure(false, null); });
-        foreach (string option in new[] { "auto", "en", "fast" })
+        foreach (string option in Shortcuts.Modes)
         {
             string mode = option;
             var item = new ToolStripMenuItem(Shortcuts.ModeName(mode)) { Tag = mode };
@@ -926,7 +1109,7 @@ internal sealed class XqcAnything : ApplicationContext
                 sample[i].data.key.scan != "你A好"[i / 2] ||
                 sample[i].data.key.flags != (i % 2 == 0 ? 4 : 6))
                 return 4;
-        if (!File.Exists(Engine))
+        if (!File.Exists(Engine) && !File.Exists(Shortcuts.CloudPython))
             return 7;
         using (SpeechBar test = new SpeechBar())
         {

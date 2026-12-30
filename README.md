@@ -1,27 +1,32 @@
 # XQC ANYTHING
 
-在 Windows 上用鼠标或键盘听写中英文。默认自动判断中英混说和连续英语，也可手动选择纯英语。把光标放到输入框，按一下听写键，看到红点后开始说话。文字会陆续出现，再按一次就可以停下来检查。
+把光标放进输入框，点一下**鼠标后侧键**开始说话，文字会陆续打在光标处。再点后侧键停下来检查，或点**前侧键**结束并回车。可在普通文本框、浏览器、编辑器和支持模拟键盘输入的终端中使用。
 
-**[下载 Windows x64 版](https://github.com/YixiaJack/XQC-ANYTHING/releases/latest/download/XQC-ANYTHING-Windows-x64.zip)**　·　[安装](#安装)　·　[听写语言](#听写语言)　·　[按键设置](#按键设置)　·　[自定义词表](#自定义词表)　·　[故障排查](#故障排查)
+**[下载 Windows x64 版](https://github.com/YixiaJack/XQC-ANYTHING/releases/latest/download/XQC-ANYTHING-Windows-x64.zip)**　·　[安装](#安装)　·　[按键设置](#按键设置)　·　[听写模式](#听写模式)　·　[弹窗与补字](#弹窗与补字)　·　[故障排查](#故障排查)
+
+新电脑首次默认选择**微信语音 · 联网直输**。点击启用后，听写时的音频会发往腾讯。XQC 直接输入识别结果，跳过文字整理，不使用剪贴板。需要全程离线时，请选择下面的本地模式。
 
 ![首次启动时的听写设置窗口](docs/shortcuts.png)
 
 ## 安装
 
-1. 将 [Windows 版 ZIP](https://github.com/YixiaJack/XQC-ANYTHING/releases/latest/download/XQC-ANYTHING-Windows-x64.zip) 完整解压到可写的固定目录，双击 **`XqcAnything.exe`**。第一次打开就能选择听写键和回车键。
-2. 启用语音识别需要 [Python 3.11 x64](https://www.python.org/downloads/release/python-3119/)。如果还没安装，请先安装并保留 Python Launcher。
-3. 点击 **安装并启用**。程序会在解压目录创建独立环境，从 PyPI 安装依赖，并从 Hugging Face 下载约 273 MB 的双语和英文模型。模型通过 SHA-256 校验后，程序会运行自检并进入系统托盘。
-4. 打开空白记事本，按听写键试用。以后直接启动 `XqcAnything.exe` 即可。默认使用 CPU，安装完成后可离线听写，无需 API 密钥。
+1. 在 Windows 10 或 11 x64 上下载上面的 ZIP。完整解压到可写的固定目录，双击 **`XqcAnything.exe`**。联网模式已附带独立运行环境，无需额外安装 Python、显卡驱动或本地语音模型。
+2. 首次使用可直接保留后侧键听写、前侧键回车，或分别点下拉箭头改键。确认选中**微信语音 · 联网直输**，点击**安装并启用**。程序下载并校验第三方客户端组件，完成后进入系统托盘。
+3. 在空白记事本里测试。点后侧键，看到红点后说一句话，再点后侧键停下。确认文字已出现，再试前侧键换行。建议在熟悉操作后再用于聊天或终端。
+4. 以后运行原目录里的 `XqcAnything.exe` 即可。需要自动启动时，右击托盘绿色声波图标，勾选“登录时自动运行”。请保留完整解压目录。
 
-请保留整个解压目录。Windows 发行包中的程序未签名。若想[下载源码](https://github.com/YixiaJack/XQC-ANYTHING/archive/refs/heads/main.zip)自行编译，可在 Windows 10 或 11 x64 上双击 `install.cmd`。脚本调用 .NET Framework 4.x 自带的 C# 编译器，看到 `Checks passed` 后再运行 `XqcAnything.exe`。
+**在另一台电脑使用**　重新下载发布包，在那台电脑上完成以上步骤。想一起使用拼音功能，可以从 [微信输入法官网](https://z.weixin.qq.com/) 下载 Windows 输入法。联网直输独立工作，无需配置微信快捷键或登录微信。不要把旧电脑的客户端数据或设备标识复制过去。
 
-## 听写语言
+**从旧版升级**　先从托盘退出旧版，解压新版到新目录。已有按键和听写模式会沿用，首次切换到联网直输可在设置里选择并安装。若旧版曾开启登录自启，请先在旧版取消，启用新版后再勾选。程序未签名，源代码和构建步骤见下文。
 
-双击托盘图标，或右击图标选择“听写语言”。切换在下次开始听写时生效，重启后会保留。升级时会沿用 v1.1 的按键。
+## 听写模式
+
+双击托盘图标，或右击图标选择“听写模式”。每台电脑单独保存模式和按键。选择本地模式并点击安装前，需要先安装 [Python 3.11 x64](https://www.python.org/downloads/release/python-3119/) 和 Python Launcher。本地模式会从 PyPI 安装依赖并从 Hugging Face 下载约 273 MB 模型，通过校验后可以离线听写。
 
 | 模式 | 什么时候用 |
 | --- | --- |
-| **中英自动**（默认） | 中文里穿插英文名词，或者有时说整句英语。程序根据当前语段判断使用双语或英文模型 |
+| **微信语音 · 联网直输**（首次默认） | 在电脑上边说边输入。客户端直连腾讯，已有文字不会被后续整理结果替换 |
+| **中英自动** | 本地识别中文夹英文或整句英语，根据语段判断使用双语或英文模型 |
 | **English · 纯英语** | 连续说英文、口述邮件或会议笔记。优先使用专用英文模型，适合不想让英文被写成汉字的情况 |
 | **双语快速** | 想尽快看到文字，或者电脑资源有限。只使用双语模型输出，沿用原版的流式策略 |
 
@@ -50,11 +55,21 @@
 | 右击计时条 | 取消剩余识别和回车，已输入的文字会保留 |
 | 右击托盘图标 | 更改按键、暂停映射、切换登录自启或退出 |
 
-单次听写最长 5 分钟。切走窗口或打开按键设置会取消后续输入，已经写入的内容不会撤回。网页和自绘控件可能共用同一个窗口句柄，听写中请保持光标位置，输入敏感信息前请先暂停映射。
+## 弹窗与补字
 
-下载中断可重新安装，服务器支持断点续传时会从已下载的位置继续。更新前请先从托盘退出。按键偏好保存在 `%LOCALAPPDATA%\XQC-ANYTHING\shortcuts.ini`，更换版本后仍会保留。卸载时先关闭登录自启并退出，再删除解压目录。如需清除按键偏好，可一并删除该设置文件。
+单次听写最长 5 分钟。开始时暂时把原窗口置顶，结束后恢复原来的层级。原本就在最上层的窗口仍会保持置顶。
+
+- **红点**表示正在听写。弹窗抢走焦点时，程序会尝试恢复原窗口一次。手动切换窗口时可以继续说，麦克风仍在录音。
+- **黄点**表示文字暂存在内存中。返回原来的窗口和输入框，焦点稳定后会按顺序补写。听写结束时若还在别的窗口，显示“待写入”，两分钟内返回仍可补字。前侧键在焦点不对时只结束听写，回到原框后自行确认发送。
+- 若不想补写，右击计时条即可取消。关闭原窗口、暂停映射或进入按键设置也会取消未写入的部分。已经打出的字会保留。
+
+浏览器、终端和部分自绘控件可能让多个输入框共用同一个窗口句柄。请先回到原来编辑的位置，避免听写期间在同一窗口改换标签或光标。敏感输入前请暂停映射。
+
+按键偏好保存在 `%LOCALAPPDATA%\XQC-ANYTHING\shortcuts.ini`。卸载时先关闭登录自启并退出，再删除解压目录。要清除设置和客户端数据，可一并删除该文件及同目录的 `wetype-client` 文件夹。
 
 ## 自定义词表
+
+此功能用于本地模式。联网直输不会上传个人词表。
 
 复制 [`hotwords.example.txt`](hotwords.example.txt) 为同目录的 `hotwords.txt`，用 UTF-8 保存，重启程序生效。每行依次填写显示文本、正数权重和可选的读法。用下划线连接同一短语里的单词。
 
@@ -74,7 +89,13 @@ VS_Code 1.5 V_S_CODE
 
 ## 数据与隐私
 
-安装完成后，语音识别在本机运行。按下听写键开始听写时才打开麦克风。键盘快捷键使用 Windows 的全局热键注册功能，只接收选定快捷键的通知。程序不保存录音和听写历史，使用 Windows `SendInput` 输入文字，不经过剪贴板。文字进入目标应用后由该应用处理。
+按听写键后才打开麦克风。XQC 使用 Windows `SendInput` 输入文字，不经过剪贴板，不把录音和转写历史写入磁盘。系统只向程序通知已注册的键盘快捷键。文字进入目标应用后由该应用处理。
+
+**联网直输**使用 [DoubaoVoiceIME 的微信识别客户端](https://github.com/yc-2018/DoubaoVoiceIME/tree/3f937af7bee68708992ce1a5b3051a0a5635cf7d/app)。首次安装通过 GitHub 获取指定版本的两个 Python 模块，必要时通过 jsDelivr 重试，逐个校验 SHA-256。首次听写时会在 `%LOCALAPPDATA%\XQC-ANYTHING\wetype-client` 下保存该客户端的匿名设备标识。音频通过加密连接发往腾讯 `wetype.weixin.qq.com`。请按服务条款使用，服务端的数据处理由提供方决定。
+
+这是第三方集成，腾讯没有为本项目提供官方支持。服务变化或网络异常时可选择本地模式。联网直输不调用微信浮窗，只采用原始识别文字。为保护正在编辑的内容，后来修订的标点和词尾可能不会反映到已经输入的部分。
+
+**中英自动、纯英语、双语快速**在本机处理录音。选择这些模式后，语音不会发送给联网服务。
 
 `last-state.txt` 只覆盖记录最近一次运行状态、时间、音量和计数等诊断信息。个人词表、设备偏好、诊断文件、模型、运行环境和音频均由 [`.gitignore`](.gitignore) 排除。
 
@@ -82,18 +103,32 @@ VS_Code 1.5 V_S_CODE
 
 | 现象 | 检查方式 |
 | --- | --- |
-| 找不到 Python | 运行 `py -3.11 --version`。确认已安装 64 位 Python 3.11 和 Launcher |
+| 联网模式安装失败 | 确认下载的是发布 ZIP 并完整解压。在目录中运行 `.\install.cmd --wechat` 查看错误，检查是否能访问 GitHub、jsDelivr |
+| 有黄点但暂时没有文字 | 回到原来的窗口和输入框。若已经结束录音，请在两分钟内返回 |
+| 本地模式找不到 Python | 运行 `py -3.11 --version`。确认已安装 64 位 Python 3.11 和 Launcher |
 | 按侧键仍会前进或后退 | 在鼠标驱动中将侧键恢复为标准后退和前进，检查托盘是否已暂停映射 |
-| 没有红点或听不到声音 | 检查 Windows 麦克风权限、默认录音设备和静音开关。查看设备列表可运行 `.\runtime\Scripts\python.exe -m sounddevice` |
+| 没有红点或听不到声音 | 检查 Windows 麦克风权限、默认录音设备和静音开关。发布包可运行 `.\cloud-runtime\python.exe -m sounddevice` 查看设备 |
 | 有文字却没有写入 | 先在普通权限的记事本试用。管理员窗口、密码框及部分自绘控件可能无法接收模拟输入 |
 | 提示已有程序运行 | 从托盘退出已运行的语音侧键程序。单实例保护会阻止两个版本同时接管侧键 |
-| 识别服务退出 | 在 PowerShell 运行 `.\install.cmd --check`。词表格式错误会显示行号，缺少依赖或模型可重跑 `.\install.cmd` |
+| 联网识别中断 | 检查网络，确认输入框中已有文字。发生错误会取消回车，必要时改为本地模式 |
+| 本地识别服务退出 | 在 PowerShell 运行 `.\install.cmd --check`。词表格式错误会显示行号，缺少依赖或模型可重跑 `.\install.cmd` |
 
 ## 验证与源码
 
-在仓库根目录运行。以下检查不打开麦克风，也不会向当前窗口发送按键。
+发布包可运行 `.\cloud-runtime\python.exe -I -B -X utf8 setup_wechat.py --check` 检查已安装的客户端，不打开麦克风，也不会注册设备。
+
+从源码构建需要 Windows x64、Python 3.11 x64 和 .NET Framework 4.x 自带的 C# 编译器。在仓库根目录运行下列命令。安装与自检不会向当前窗口发按键。
 
 ```powershell
+# 编译联网直输版并安装所需组件，不下载离线模型
+.\install.cmd --wechat
+
+# 或编译并安装本地听写
+.\install.cmd
+
+# 生成便携发布包并在临时目录验证首次安装
+py -3.11 -I -B -X utf8 package_windows.py
+
 # 只使用已安装的本地文件，检查按键映射、浮窗、静音识别和进程通信
 .\install.cmd --check
 
@@ -109,4 +144,6 @@ py -3.11 -m unittest discover -s tests -v
 
 [`XqcAnything.cs`](XqcAnything.cs) 处理鼠标映射、托盘、浮窗和文字输入。[`ShortcutDialog.cs`](ShortcutDialog.cs) 提供按键设置和首次安装界面。[`Shortcuts.cs`](Shortcuts.cs) 保存按键配置并向 Windows 注册快捷键。[`stream.py`](stream.py) 负责音频采集和流式识别。[`bilingual.py`](bilingual.py) 选择中英文结果，核对专名并逐步输出稳定的文字。[`vocabulary.py`](vocabulary.py) 处理热词和原版快速模式。[`turbo.py`](turbo.py) 是可选的 GPU 辅助进程。
 
-流式识别使用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)、[专用英文 Zipformer](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/tree/672fbf1b30579d6585301139bb363f42a0ad4a24) 和 [中英双语 Zipformer](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/tree/98590b7ed6443e77b714204da2757d75e1a642f4)。可选模块使用 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 和 [Whisper large-v3-turbo](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo/tree/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf)。模型和样音由 [`models.py`](models.py) 从固定版本下载，具体使用条款见各上游项目。
+[联网识别脚本](wetype_stream.py) 接收原始识别结果，比较连续几次结果后逐段输入。[安装脚本](setup_wechat.py) 校验客户端文件。[发布脚本](https://github.com/YixiaJack/XQC-ANYTHING/blob/main/package_windows.py) 从固定清单构建 ZIP，包含 Python 嵌入式运行环境、NumPy、CFFI、pycparser、sounddevice、PortAudio 和 Opus。相关许可文件随运行环境保留。微信客户端模块在用户安装时单独下载。
+
+本地识别使用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)、[专用英文 Zipformer](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/tree/672fbf1b30579d6585301139bb363f42a0ad4a24) 和 [中英双语 Zipformer](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/tree/98590b7ed6443e77b714204da2757d75e1a642f4)。可选模块使用 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 和 [Whisper large-v3-turbo](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo/tree/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf)。模型和样音由 [`models.py`](models.py) 从固定版本下载，具体使用条款见各上游项目。

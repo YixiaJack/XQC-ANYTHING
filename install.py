@@ -100,6 +100,10 @@ def check(gpu, samples):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--wechat", action="store_true",
+        help="Install only the WeType online client, without local speech models",
+    )
+    parser.add_argument(
         "--prepare",
         action="store_true",
         help="Install components for a running Windows executable without rebuilding it",
@@ -120,12 +124,22 @@ def main():
         help="Include the optional NVIDIA spelling assistant",
     )
     args = parser.parse_args()
+    if args.wechat and (args.gpu or args.samples):
+        parser.error("--gpu and --samples are for the local recognizer")
     if (
         sys.platform != "win32"
         or sys.maxsize <= 2**32
         or sys.version_info[:2] != (3, 11)
     ):
         raise RuntimeError("Use 64-bit Python 3.11 on Windows.")
+    if args.wechat:
+        if not args.check:
+            prepare_python(PYTHON, "requirements-wechat.txt")
+            if not args.prepare or not EXE.is_file():
+                build()
+        run(PYTHON, *FLAGS, "setup_wechat.py", *(["--check"] if args.check else []))
+        run(EXE, "--test", timeout=30)
+        return
     if not args.check:
         prepare_python(PYTHON, "requirements.txt")
         if not args.prepare or not EXE.is_file():

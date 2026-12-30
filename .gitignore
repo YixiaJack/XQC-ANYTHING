@@ -1,6 +1,10 @@
 # Generated programs, runtimes and local model files
 /runtime/
 /gpu-runtime/
+/cloud-runtime/
+/wetype-client/
+wetype.json
+*.whl
 /model/
 /turbo-model/
 /samples/

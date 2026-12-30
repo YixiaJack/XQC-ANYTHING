@@ -29,14 +29,15 @@ internal sealed class ShortcutDialog : Form
     string mode;
     ChoiceButton capture;
     ContextMenuStrip choices;
-    bool needsSetup, busy;
+    bool needsSetup, busy, failed;
+    bool NeedInstall { get { return mode == Shortcuts.WeTypeMode ? !Shortcuts.CloudAvailable() : needsSetup; } }
 
     public ShortcutDialog(Shortcuts current, bool startup, bool install, string message, Func<Shortcuts, string> onApply)
     {
         first = startup;
         apply = onApply;
         needsSetup = install;
-        footer = install ? 523 : 467;
+        footer = 523;
         AutoScaleMode = AutoScaleMode.None;
         ClientSize = new Size(560, footer + 78);
         Text = "XQC ANYTHING";
@@ -52,7 +53,7 @@ internal sealed class ShortcutDialog : Form
 
         AddLabel("XQC ANYTHING", 76, 22, 240, 36, brand, Ink);
         AddLabel("听写设置", 30, 72, 400, 39, title, Ink);
-        AddLabel("选择常用的鼠标按键、键盘快捷键和听写语言。", 32, 112, 504, 26, ui, Muted);
+        AddLabel("选择常用的鼠标按键、键盘快捷键和听写模式。", 32, 112, 504, 26, ui, Muted);
 
         AddLabel("开始 / 停止听写", 72, 160, 226, 25, bold, Ink);
         AddLabel("再按一次停止，保留已输入的文字。", 72, 186, 238, 22, small, Muted);
@@ -65,36 +66,44 @@ internal sealed class ShortcutDialog : Form
         listen.Click += delegate { OpenChoices(listen); };
         submit.Click += delegate { OpenChoices(submit); };
 
-        AddLabel("听写语言", 72, 322, 226, 25, bold, Ink);
+        AddLabel("听写模式", 72, 322, 226, 25, bold, Ink);
         languageHelp = AddLabel("", 72, 348, 245, 22, small, Muted);
         mode = current.Mode;
         language = AddButton("", 320, 324, 208, 44, false, true, 2);
-        language.AccessibleDescription = "听写语言";
+        language.AccessibleDescription = "听写模式";
         language.Click += delegate { OpenChoices(language); };
         show.Text = "每次启动时显示此窗口";
-        show.SetBounds(33, 394, 350, 27);
+        show.SetBounds(33, 394, 308, 27);
         show.Checked = current.ShowOnStart;
         show.ForeColor = Ink;
         show.TabIndex = 3;
         show.Cursor = Cursors.Hand;
         Controls.Add(show);
+        var website = new LinkLabel {
+            Text = "微信输入法官网（可选）", LinkColor = Teal, ActiveLinkColor = Teal,
+            LinkBehavior = LinkBehavior.HoverUnderline, TextAlign = ContentAlignment.MiddleRight,
+            TabIndex = 7, Font = small
+        };
+        website.SetBounds(352, 394, 176, 27);
+        website.LinkClicked += delegate {
+            try { Process.Start(new ProcessStartInfo("https://z.weixin.qq.com/") { UseShellExecute = true }); }
+            catch { RefreshChoices("请在浏览器中打开 https://z.weixin.qq.com/"); }
+        };
+        Controls.Add(website);
         hint = AddLabel("", 32, 424, 500, 29, small, Muted);
 
-        if (install)
-        {
-            setupHint = AddLabel("首次启用需 Python 3.11 x64，将联网安装依赖和约 273 MB 的识别模型。",
-                                 32, 463, 506, 32, small, Teal);
-            progress.Style = ProgressBarStyle.Marquee;
-            progress.SetBounds(32, 499, 496, 5);
-            progress.Visible = false;
-            Controls.Add(progress);
-        }
+        setupHint = AddLabel("", 32, 459, 496, 36, small, Teal);
+        progress.Style = ProgressBarStyle.Marquee;
+        progress.SetBounds(32, 499, 496, 5);
+        progress.Visible = false;
+        Controls.Add(progress);
         reset = AddButton("恢复默认", 425, 22, 103, 34, false, false, 6);
         cancel = AddButton(first ? "退出" : "取消", 279, footer + 18, 99, 42, false, false, 5);
         save = AddButton(install ? "安装并启用" : first ? "保存并启用" : "保存修改",
                          390, footer + 18, 138, 42, true, false, 4);
         cancel.BackColor = save.BackColor = Color.FromArgb(247, 250, 250);
         reset.Click += delegate {
+            failed = false;
             dictation = Shortcuts.Defaults.Dictate;
             enter = Shortcuts.Defaults.Submit;
             mode = Shortcuts.Defaults.Mode;
@@ -137,8 +146,19 @@ internal sealed class ShortcutDialog : Form
         submit.Text = capture == submit ? "请按下快捷键…" : Shortcuts.Name(enter);
         enterHelp.Text = enter == Keys.None ? "听写结束后，手动发送文字。" : "听写中会先停止，空闲时直接回车。";
         language.Text = Shortcuts.ModeName(mode);
-        languageHelp.Text = mode == "en" ? "适合连续说英语，使用英文模型。" :
+        languageHelp.Text = mode == Shortcuts.WeTypeMode ? "边说边写入光标处，语音发往腾讯。" :
+            mode == "en" ? "适合连续说英语，使用英文模型。" :
             mode == "fast" ? "使用原双语模型，优先快速出字。" : "适合中文夹英文和整句英文。";
+        if (!busy && !failed)
+        {
+            save.Text = NeedInstall ? "安装并启用" : first ? "保存并启用" : "保存修改";
+            setupHint.ForeColor = Teal;
+            setupHint.Text = mode == Shortcuts.WeTypeMode ?
+                (NeedInstall ? "首次启用将从 GitHub 下载并校验第三方识别组件。无需另装输入法。" :
+                               "使用第三方客户端直连腾讯。可随时在托盘切回本地模式。") :
+                (NeedInstall ? "本地模式需 Python 3.11 x64，将下载依赖和约 273 MB 模型。" :
+                               "在本机离线识别，语音不会发往联网服务。");
+        }
         listen.Recording = capture == listen;
         submit.Recording = capture == submit;
         reset.Enabled = !busy;
@@ -150,6 +170,7 @@ internal sealed class ShortcutDialog : Form
         hint.ForeColor = error != null ? ErrorColor : capture != null ? Teal : Muted;
         hint.Text = error ?? (busy ? "安装完成后自动启用，可先将窗口最小化。" : capture != null ?
             "按 F1–F11，或 Ctrl / Alt 加字母或数字。按 Esc 取消录入。" :
+            mode == Shortcuts.WeTypeMode ? "仅在听写时直连微信语音服务，不用剪贴板或文字整理。" :
             "以后可以双击系统托盘图标，随时更改按键。");
         listen.Invalidate();
         submit.Invalidate();
@@ -180,15 +201,15 @@ internal sealed class ShortcutDialog : Form
             AutoSize = false, BackColor = Color.White, ForeColor = Ink };
         if (which == language)
         {
-            foreach (string option in new[] { "auto", "en", "fast" })
+            foreach (string option in Shortcuts.Modes)
             {
                 string value = option;
                 var item = new ToolStripMenuItem(Shortcuts.ModeName(value)) {
                     Checked = value == mode, AutoSize = false, Size = new Size(which.Width-2, 34) };
-                item.Click += delegate { mode = value; RefreshChoices(null); language.Focus(); };
+                item.Click += delegate { mode = value; failed = false; RefreshChoices(null); language.Focus(); };
                 menu.Items.Add(item);
             }
-            menu.Size = new Size(which.Width, 114);
+            menu.Size = new Size(which.Width, 12 + 34 * Shortcuts.Modes.Length);
             return menu;
         }
         Keys current = which == listen ? dictation : enter;
@@ -244,7 +265,7 @@ internal sealed class ShortcutDialog : Form
     {
         if (!save.Enabled || busy)
             return;
-        if (needsSetup)
+        if (NeedInstall)
         {
             BeginSetup();
             return;
@@ -262,16 +283,21 @@ internal sealed class ShortcutDialog : Form
     // Installation starts only after the user clicks the explicit install button.
     void BeginSetup()
     {
+        bool cloud = mode == Shortcuts.WeTypeMode;
         busy = true;
+        failed = false;
         progress.Visible = true;
         save.Text = "安装中…";
         RefreshChoices(null);
         setupHint.ForeColor = Teal;
-        setupHint.Text = "正在准备 Python 环境并安装依赖，请稍候…";
+        setupHint.Text = cloud ? "正在下载并校验联网识别组件…" : "正在准备本地识别环境并安装依赖…";
         string dir = AppDomain.CurrentDomain.BaseDirectory;
         var setup = new Process();
-        setup.StartInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
-                                               "/d /c install.cmd --prepare") {
+        bool prepared = cloud && File.Exists(Shortcuts.CloudPython);
+        string executable = prepared ? Shortcuts.CloudPython : Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        string args = prepared ? "-I -B -X utf8 setup_wechat.py" :
+                      "/d /c install.cmd --prepare" + (cloud ? " --wechat" : "");
+        setup.StartInfo = new ProcessStartInfo(executable, args) {
             WorkingDirectory = dir, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true
         };
@@ -279,7 +305,9 @@ internal sealed class ShortcutDialog : Form
             string line = e.Data;
             if (line == null) return;
             string status = null;
-            if (line.StartsWith("Downloading ") && line.Contains(".onnx"))
+            if (line.StartsWith("Checking WeType"))
+                status = "正在检查联网识别组件…";
+            else if (line.StartsWith("Downloading ") && line.Contains(".onnx"))
                 status = "正在下载本地识别模型…";
             else if (line.Trim().EndsWith(" MiB"))
                 status = "正在下载识别模型，当前文件已下载 " + line.Trim();
@@ -312,9 +340,16 @@ internal sealed class ShortcutDialog : Form
     {
         busy = false;
         progress.Visible = false;
-        needsSetup = !ok;
+        bool cloud = mode == Shortcuts.WeTypeMode;
+        if (cloud)
+            ok = ok && Shortcuts.CloudAvailable();
+        else
+            needsSetup = !ok;
+        failed = !ok;
         save.Text = ok ? "保存并启用" : "重新安装";
-        setupHint.Text = ok ? "语音组件已就绪。" : "请检查 Python 3.11 与网络，或退出后运行 install.cmd 查看错误。";
+        setupHint.Text = ok ? "语音组件已就绪。" : cloud ?
+            "安装失败。请检查网络并完整解压，或运行 install.cmd --wechat 查看错误。" :
+            "请检查 Python 3.11 与网络，或退出后运行 install.cmd 查看错误。";
         setupHint.ForeColor = ok ? Teal : ErrorColor;
         RefreshChoices(null);
         if (ok)
